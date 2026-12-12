@@ -398,19 +398,7 @@ std::optional<NativeResult> SectorWorld::dispatchActors(std::uint16_t code, std:
         break;
 
     case story::SA_DumpSectorScene:
-#ifndef _WIN32
-        // ORIGINAL_BEHAVIOR: [port] Linux logs only the end marker. Windows shares its return with GetCameraObject.
-        if (services.report) {
-            services.report("Finished Inst3D Dump");
-        }
-#endif
-        break;
-
     case story::SA_CheckDistances:
-        // Both switch tables route this named command through the undefined-system-call handler.
-        if (services.report) {
-            services.report("SA_SysCall: Undefined System Call SA_CheckDistances (276)");
-        }
         break;
 
     case story::SA_StopObject:

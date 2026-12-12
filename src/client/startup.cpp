@@ -49,12 +49,8 @@ bool writeDebugOutputHeader(const std::filesystem::path& path, std::string_view 
     if (!file) {
         return false;
     }
-#ifdef _WIN32
-    constexpr auto kBuildTime = "18:18:51";
-#else
-    constexpr auto kBuildTime = "17:33:16";
-#endif
-    file << " * Ausgabe\n * Version: Nov  4 2021, " << kBuildTime << "\n * Aufruf: " << executable;
+    file << " * Ausgabe\n * Version: " << gameProfile().title << " " << gameProfile().version
+         << " (reconstructed)\n * Aufruf: " << executable;
     for (auto arg : args) {
         file << ' ' << arg;
     }

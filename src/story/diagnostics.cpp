@@ -333,7 +333,6 @@ std::optional<NativeResult> Diagnostics::dispatch(Runtime& vm, const vfs::AssetS
 #endif
         break;
     case SE_DumpValues:
-        line("No dump, because DEBUG disabled\n");
         break;
 
     case SE_AllocatedMem:
