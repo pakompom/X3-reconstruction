@@ -93,6 +93,9 @@ private:
     std::array<KeyEvent, 4> keys_{};
     unsigned write_{};
     unsigned read_{};
+    unsigned pending_{};
+
+    void pushKey(KeyEvent event);
 };
 
 class Display {

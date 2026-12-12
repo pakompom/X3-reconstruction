@@ -2,16 +2,22 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace x3::video {
 
 namespace VideoFlag = system::VideoFlag;
 
+void InputState::pushKey(KeyEvent event) {
+    // Drop the oldest unread key on overflow. Window messages have one extra slot.
+    pending_ = std::min(pending_ + 1, event.windowMessage ? 4u : 3u);
+    write_ = (write_ + 1) % keys_.size();
+    keys_[write_] = std::move(event);
+}
+
 // S_PollSDLInputEvents and S_PopKeyEvent. Linux 0x0819c810, 0x0819b930 | Windows 0x004ecb80, 0x004ed230
 void InputState::queueKey(std::uint16_t gameKey, std::uint16_t scan) {
-    write_ = (write_ + 1) % 3;
-    keys_[write_] = {gameKey, scan, {}};
-    // ORIGINAL_BUG: Three unread writes wrap onto the read cursor and make the ring appear empty.
+    pushKey({gameKey, scan, {}});
 }
 
 // Non-DirectInput branch of Win_GameWindowProc / S_PopKeyEvent. Windows 0x004eccf0, 0x004ed230
@@ -63,8 +69,7 @@ void InputState::queueWindowKey(unsigned code, bool virtualKey) {
             }
         }
     }
-    write_ = (write_ + 1) % 4;
-    keys_[write_] = {std::uint16_t(key), 0, {}, true};
+    pushKey({std::uint16_t(key), 0, {}, true});
 }
 
 void InputState::queueText(std::string_view text) {
@@ -72,21 +77,11 @@ void InputState::queueText(std::string_view text) {
 }
 
 int InputState::S_PopKeyEvent() {
-    if (read_ == write_) {
+    if (!pending_) {
         return 0;
     }
-    if (flags & system::InputFlag::ReadLatestKey) {
-        read_ = write_;
-    } else {
-#ifdef X3_D3D9
-        // ORIGINAL_BUG: [port] SDL and DirectInput write three slots, but Windows reads four.
-        // Its window-message writer also uses four; Linux reads three.
-        constexpr unsigned kSequentialReadSlots = 4;
-#else
-        constexpr unsigned kSequentialReadSlots = 3;
-#endif
-        read_ = (read_ + 1) % kSequentialReadSlots;
-    }
+    pending_ = (flags & system::InputFlag::ReadLatestKey) ? 0 : pending_ - 1;
+    read_ = (write_ + keys_.size() - pending_) % keys_.size();
     const auto& key = keys_[read_];
     if (key.windowMessage) {
         return std::int16_t(key.key);
