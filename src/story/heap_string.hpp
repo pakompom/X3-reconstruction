@@ -11,30 +11,46 @@
 
 namespace x3::story {
 
+// All values in a directory use the same release operation. Only the key is per value.
+using HeapRelease = std::shared_ptr<const std::function<void(std::uint32_t)>>;
+
 struct HeapEntry {
-    explicit HeapEntry(std::function<void()> onRelease) : release(std::move(onRelease)) {}
+    explicit HeapEntry(std::uint32_t savedId = 0) : id(savedId) {}
 
     ~HeapEntry() {
-        release();
+        if (release_) {
+            (*release_)(id);
+        }
     }
 
     HeapEntry(const HeapEntry&) = delete;
     HeapEntry& operator=(const HeapEntry&) = delete;
+    HeapEntry(HeapEntry&&) noexcept = default;
+
+    void registerAt(const HeapRelease& release, std::uint32_t key) {
+        if (release_) {
+            (*release_)(id);
+        }
+        release_ = release;
+        id = key;
+    }
+
+    std::uint32_t id;
 
 private:
-    std::function<void()> release;
+    HeapRelease release_;
 };
 
 // StoryString in SV_SetString/SV_Release. Linux 0x080ade70, 0x080ad880 | Windows 0x004c5b50, 0x004c56a0
-struct HeapString {
+struct HeapString : HeapEntry {
     explicit HeapString(std::string value = {}, std::uint32_t savedId = 0)
-        : text(std::move(value)), id(savedId) {}
+        : HeapEntry(savedId), text(std::move(value)) {}
 
     HeapString(const HeapString&) = delete;
 
     HeapString(HeapString&& rhs) noexcept
-        : text(std::move(rhs.text)), id(rhs.id), registration(std::move(rhs.registration)),
-          tracked_(std::exchange(rhs.tracked_, false)) {}
+        : HeapEntry(std::move(rhs)), text(std::move(rhs.text)), tracked_(std::exchange(rhs.tracked_, false)) {
+    }
 
     ~HeapString() {
         releaseText();
@@ -59,8 +75,6 @@ struct HeapString {
     }
 
     std::string text;
-    std::uint32_t id = 0;
-    std::shared_ptr<HeapEntry> registration{};
 
 private:
     bool tracked_ = false;

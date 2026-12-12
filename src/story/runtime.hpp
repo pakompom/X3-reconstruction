@@ -14,6 +14,7 @@
 
 namespace x3::save {
 struct StoryState;
+class Writer;
 }
 
 namespace x3::story {
@@ -56,9 +57,10 @@ AllocationStorage temporaryText(std::size_t bytes);
 // SV_ArrayAlloc/Read/Resize. Linux 0x080b1590, 0x080b1690, 0x080b2130 | Windows 0x004c7270, 0x004c7320, 0x004c7590
 class ArrayCells {
     mutable std::vector<Value> values_;
-    mutable std::size_t deferredLength_ = 0;
+    mutable std::uint32_t deferredLength_ = 0;
     std::int32_t capacity_ = 0;
-    mutable AllocationStorage cells_{AllocationClass::ArrayCells};
+    // The enclosing HeapEntry retains StoryMemory until after its members are destroyed.
+    mutable AllocationTracker<StoryMemory*> cells_{AllocationClass::ArrayCells};
 
     void allocateDeferredCells(bool writing) const;
 
@@ -70,6 +72,7 @@ class ArrayCells {
 
 public:
     ArrayCells() = default;
+    ArrayCells(ArrayCells&&) = delete;
 
     ArrayCells(std::initializer_list<Value> initial) {
         assign(initial);
@@ -80,7 +83,7 @@ public:
         return *this;
     }
 
-    void bindMemory(const std::shared_ptr<StoryMemory>& owner) {
+    void bindMemory(StoryMemory* owner) {
         cells_.bind(owner);
     }
 
@@ -265,13 +268,11 @@ public:
     }
 };
 
-struct Array {
+struct Array : HeapEntry {
     ArrayCells elements;
-    std::uint32_t id = 0;
-    std::shared_ptr<HeapEntry> registration{};
 };
 
-class Table {
+class Table : public HeapEntry {
     struct Entry {
         Value value;
         Value key; // SV_TableRemoveAll releases the key before the value.
@@ -281,13 +282,10 @@ class Table {
     std::vector<Chain> buckets_;
     std::size_t entryCount_ = 0;
     std::int32_t keyCursor_ = 1;
-    AllocationStorage bucketMemory_{AllocationClass::TableBuckets};
-    AllocationStorage entryMemory_{AllocationClass::TableEntries};
+    AllocationTracker<StoryMemory*> bucketMemory_{AllocationClass::TableBuckets};
+    AllocationTracker<StoryMemory*> entryMemory_{AllocationClass::TableEntries};
 
 public:
-    std::uint32_t id = 0;
-    std::shared_ptr<HeapEntry> registration;
-
     std::size_t size() const {
         return entryCount_;
     }
@@ -298,7 +296,7 @@ public:
         clear();
     }
 
-    void bindMemory(const std::shared_ptr<StoryMemory>& memory) {
+    void bindMemory(StoryMemory* memory) {
         bucketMemory_.bind(memory);
         entryMemory_.bind(memory);
     }
@@ -616,7 +614,9 @@ public:
     void loadProgram(const Program& program);
     void unloadProgram();
     save::StoryState saveState();
+    bool writeState(save::Writer& out);
     bool restoreState(const save::StoryState& state, const RestoredCompletion& externalReply = {});
+    bool restoreState(save::StoryState&& state, const RestoredCompletion& externalReply = {});
 
     TaskHandle start(ClassId object, std::string_view method, std::span<const Value> args = {},
                      Completion onCompletion = {}, TaskCaller caller = {},
@@ -686,6 +686,8 @@ private:
     friend void reportValueError(std::string_view, std::initializer_list<const Value*>);
     std::function<void(std::string_view)> report_;
     Runtime(const Program& program, bool publishMemory);
+    save::StoryState captureState(std::vector<ArrayRef>* liveArrays);
+    template <class State> bool restoreStateImpl(State& state, const RestoredCompletion& externalReply);
     bool objectHasClass(const Class* type, ClassId wanted) const;
     bool transferredProgram_ = false;
     friend Value copyHeapValue(const Value&);
@@ -758,6 +760,7 @@ private:
         system::HashTable<WeakHeapRef<Array>> arrays;
         system::HashTable<WeakHeapRef<Table>> tables;
         system::HashTable<WeakHeapRef<HeapString>> strings;
+        HeapRelease releaseArray, releaseTable, releaseString;
     };
 
     std::shared_ptr<Heap> heap_ = std::make_shared<Heap>();

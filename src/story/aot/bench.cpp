@@ -277,8 +277,14 @@ void exercise(const Program& program, bool timing) {
             auto task = vm.start(402, "GetKnownRaceMask");
             require(task && vm.step(*task, session->dispatch) == TaskState::Ready, "single step");
             // A saved PC can be inside a compiled region. The debugger's step flag is transient.
+            std::vector<std::uint8_t> bytes;
+            save::Writer writer(bytes);
+            require(vm.writeState(writer) && bytes == encode(vm.saveState()), "streamed Story arrays");
+            save::Reader reader(bytes);
+            save::StoryState state;
+            require(save::readStory(reader, state) && !state.arrays.empty(), "read Story arrays");
             Session restored(vm.program());
-            require(restored.vm.restoreState(vm.saveState()), "restore mid-block task");
+            require(restored.vm.restoreState(std::move(state)), "restore mid-block task");
             auto resumed = restored.vm.findTask(task->id);
             require(resumed && restored.vm.run(*resumed, restored.dispatch) == TaskState::Returned &&
                         resumed->result.get<int>() == fullMask,

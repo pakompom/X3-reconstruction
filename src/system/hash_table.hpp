@@ -3,7 +3,7 @@
 #include "record_allocator.hpp"
 
 #include <cstdint>
-#include <list>
+#include <forward_list>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -71,19 +71,23 @@ public:
         if (key == 0) {
             return false;
         }
-        if (auto* stored = find(key)) {
-            *stored = std::move(value);
-            return false;
-        }
         if (buckets_.empty()) {
             buckets_.resize(8);
         }
-        buckets_[bucket(key)].emplace_back(key, std::move(value));
+        auto& chain = buckets_[bucket(key)];
+        auto previous = chain.before_begin();
+        for (auto it = chain.begin(); it != chain.end(); previous = it++) {
+            if (it->first == key) {
+                it->second = std::move(value);
+                return false;
+            }
+        }
+        chain.emplace_after(previous, key, std::move(value));
         if (++count_ >= buckets_.size()) {
             try {
                 grow();
-            } catch (const std::bad_alloc&) {
-                buckets_[bucket(key)].pop_back();
+            } catch (...) {
+                chain.erase_after(previous);
                 --count_;
                 throw;
             }
@@ -109,10 +113,11 @@ public:
             return std::nullopt;
         }
         auto& chain = buckets_[bucket(key)];
-        for (auto it = chain.begin(); it != chain.end(); ++it) {
+        auto previous = chain.before_begin();
+        for (auto it = chain.begin(); it != chain.end(); previous = it++) {
             if (it->first == key) {
                 auto result = std::move(it->second);
-                chain.erase(it);
+                chain.erase_after(previous);
                 --count_;
                 return result;
             }
@@ -183,7 +188,9 @@ private:
     } header_;
 
     using Pair = std::pair<Key, T>;
-    using Chain = std::list<Pair, RecordAllocator<Pair, 0, 12>>;
+    // The Story directories have millions of buckets. A single head pointer
+    // suffices since the duplicate check already walks to the insertion point.
+    using Chain = std::forward_list<Pair, RecordAllocator<Pair, 0, 12>>;
     using Buckets = std::vector<Chain, RecordAllocator<Chain, 0, 4>>;
     Buckets buckets_;
     std::size_t count_ = 0;
@@ -211,7 +218,7 @@ private:
             while (!old.empty()) {
                 auto& chain = grown[std::uint32_t(old.front().first) & (grown.size() - 1)];
                 // ORIGINAL_BEHAVIOR: Ordinary insert appends, but rehash prepends each old node.
-                chain.splice(chain.begin(), old, old.begin());
+                chain.splice_after(chain.before_begin(), old, old.before_begin());
             }
         }
         buckets_ = std::move(grown);

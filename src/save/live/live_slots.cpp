@@ -125,8 +125,14 @@ public:
         game.data.bodies.evictUnused(game.time.gameTimeMs, saving ? 1 : 0);
     }
 
-    void captureStoryState(StoryState& state) override {
-        state = game.runtime()->saveState();
+    void captureStoryHeader(StoryState& state) override {
+        const auto& program = game.runtime()->program();
+        state.location = program.location;
+        state.compileMarker = program.compileMarker;
+    }
+
+    bool writeStoryState(Writer& out, const StoryState&) override {
+        return game.runtime()->writeState(out);
     }
 
     // SB_LoadGame. Linux 0x080a2cd0 | Windows 0x004bd050
@@ -157,8 +163,8 @@ public:
         return true;
     }
 
-    bool installStoryState(const StoryState& saved) override {
-        return game.runtime() && game.runtime()->restoreState(saved);
+    bool installStoryState(StoryState& saved) override {
+        return game.runtime() && game.runtime()->restoreState(std::move(saved));
     }
 
     std::string_view textureName(std::uint16_t texture) const override {

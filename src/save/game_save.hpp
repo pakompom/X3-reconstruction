@@ -59,11 +59,15 @@ public:
     virtual void freeActiveEffectObjects() = 0;
     virtual void evictUnusedBodies(bool saving) = 0;
 
-    virtual void captureStoryState(StoryState&) {}
+    virtual void captureStoryHeader(StoryState&) {}
+
+    virtual bool writeStoryState(Writer& out, const StoryState& state) {
+        return writeStory(out, state);
+    }
 
     virtual bool loadStoryLocation(std::string_view savedLocation) = 0;
-    virtual bool
-    installStoryState(const StoryState&) = 0; // Resolve references, migrate variables/PCs, restore queues.
+    // The host may consume the decoded records while installing the live VM.
+    virtual bool installStoryState(StoryState&) = 0;
 
     virtual bool installSceneState(SceneState&) {
         return true;

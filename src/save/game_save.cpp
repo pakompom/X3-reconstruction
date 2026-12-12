@@ -137,7 +137,7 @@ bool saveSlot(const fs::path& directory, int slot, const SaveTitle& title, GameS
         return false;
     }
     auto out = file.writer();
-    host.captureStoryState(state.story);
+    host.captureStoryHeader(state.story);
     out.cookie("XSA3");
     // ORIGINAL_DEVIATION: Retail writes strings larger than its load limits. Reject those saves.
     out.text(title.gameName, kMaxTitleBytes);
@@ -155,7 +155,7 @@ bool saveSlot(const fs::path& directory, int slot, const SaveTitle& title, GameS
     out.u32(state.language);
     out.u32(state.systemTimer);
     writeScheduled(out, state.timers);
-    if (!writeStory(out, state.story) || !writeSceneState(out, state.scene, state.catalog, host) ||
+    if (!host.writeStoryState(out, state.story) || !writeSceneState(out, state.scene, state.catalog, host) ||
         !writeMovies(out, state.movies) || !writeGalaxy(out, state.galaxy) ||
         !writeSectors(out, state.sectors, host)) {
         return false;

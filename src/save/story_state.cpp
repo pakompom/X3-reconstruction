@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <unordered_map>
 
 namespace x3::save {
@@ -33,6 +34,45 @@ template <typename Container> void count(Writer& out, const Container& items) {
     out.u32(out.checkedCount(items.size()));
 }
 
+// Do not reserve a whole section on the strength of an unchecked count. Small
+// records can use their final size immediately. For large ones cap the last
+// vector growth at the number of records still to come.
+template <class T> void reserveRecords(std::vector<T>& records, std::size_t remaining) {
+    if (records.size() == records.capacity() &&
+        remaining <= std::max<std::size_t>(records.size(), 4096 / sizeof(T))) {
+        records.reserve(records.size() + remaining);
+    }
+}
+
+// SB_SaveGame walks each directory twice in the same order. Only build an ID
+// index if the contents arrive in a different order than their headers.
+template <class T> class RecordIndex {
+    const std::vector<T>& records_;
+    std::size_t next_ = 0;
+    std::unordered_map<std::uint32_t, std::size_t> index_;
+
+public:
+    explicit RecordIndex(const std::vector<T>& records) : records_(records) {}
+
+    std::optional<std::size_t> find(std::uint32_t id) {
+        auto i = next_++;
+        if (i < records_.size() && std::uint32_t(records_[i].id) == id) {
+            return i;
+        }
+        if (index_.empty()) {
+            index_.reserve(records_.size());
+            for (std::size_t j = 0; j < records_.size(); ++j) {
+                index_[std::uint32_t(records_[j].id)] = j;
+            }
+        }
+        auto it = index_.find(id);
+        if (it == index_.end()) {
+            return {};
+        }
+        return it->second;
+    }
+};
+
 bool values(Reader& in, std::vector<SavedValue>& result, std::uint32_t size) {
     result.clear();
     for (std::uint32_t i = 0; i < size; ++i) {
@@ -40,6 +80,7 @@ bool values(Reader& in, std::vector<SavedValue>& result, std::uint32_t size) {
         if (!readValue(in, v)) {
             return false;
         }
+        reserveRecords(result, size - i);
         result.push_back(v);
     }
     return true;
@@ -143,8 +184,17 @@ bool restoreValue(SavedValue& destination, SavedValue source, const ReferenceExi
     return true;
 }
 
-// Linux 0x080a1930 | Windows 0x004bbe60 (SB_SaveGame)
 bool writeStory(Writer& out, const StoryState& state) {
+    auto header = [&](std::size_t i) {
+        const auto& a = state.arrays[i];
+        return ArrayHeader{a.id, a.capacity, a.deferredLength, a.cells.size()};
+    };
+    auto writeCells = [&](Writer& writer, std::size_t i) { writeValues(writer, state.arrays[i].cells); };
+    return writeStory(out, state, {state.arrays.size(), header, writeCells});
+}
+
+// Linux 0x080a1930 | Windows 0x004bbe60 (SB_SaveGame)
+bool writeStory(Writer& out, const StoryState& state, const StoryArraySource& arrays) {
     out.cookie("STOR");
     out.u32(kStorySectionVersion);
     out.text(state.location, 1000);
@@ -163,14 +213,15 @@ bool writeStory(Writer& out, const StoryState& state) {
     }
 
     out.cookie("ARRA");
-    count(out, state.arrays);
-    for (const auto& a : state.arrays) {
+    out.u32(out.checkedCount(arrays.count));
+    for (std::size_t i = 0; i < arrays.count; ++i) {
+        auto a = arrays.header(i);
         out.u32(a.id);
-        if (a.deferredLength && !a.cells.empty()) {
+        if (a.deferredLength && a.cellCount) {
             return false;
         }
         out.u32(a.deferredLength ? 0u - out.checkedSize(a.deferredLength, 0x80000000u)
-                                 : out.checkedCount(a.cells.size()));
+                                 : out.checkedCount(a.cellCount));
         out.u32(a.capacity);
     }
     out.cookie("TABL");
@@ -185,11 +236,12 @@ bool writeStory(Writer& out, const StoryState& state) {
     }
 
     out.cookie("ARRA");
-    count(out, state.arrays);
-    for (const auto& a : state.arrays) {
+    out.u32(out.checkedCount(arrays.count));
+    for (std::size_t i = 0; i < arrays.count; ++i) {
+        auto a = arrays.header(i);
         out.u32(a.id);
-        if (!a.deferredLength) {
-            writeValues(out, a.cells);
+        if (a.cellCount) {
+            arrays.writeCells(out, i);
         }
     }
     out.cookie("TABL");
@@ -272,15 +324,11 @@ bool readStory(Reader& in, StoryState& state, const LoadStoryLocation& loadLocat
         if (!in.text(s.text) || in.bytes(1).empty()) {
             return false;
         }
+        reserveRecords(state.strings, left);
         state.strings.push_back(std::move(s));
     }
 
-    struct ArraySlot {
-        std::size_t index;
-        std::uint32_t size;
-    };
-
-    std::unordered_map<std::uint32_t, ArraySlot> arrayIds;
+    std::vector<std::uint32_t> arraySizes;
     if (!in.cookie("ARRA")) {
         return false;
     }
@@ -288,20 +336,20 @@ bool readStory(Reader& in, StoryState& state, const LoadStoryLocation& loadLocat
         auto id = in.u32();
         auto size = number();
         auto capacity = number();
-        arrayIds[id] = {state.arrays.size(), static_cast<std::uint32_t>(std::max(0, size))};
+        reserveRecords(arraySizes, left);
+        arraySizes.push_back(static_cast<std::uint32_t>(std::max(0, size)));
         // ORIGINAL_BUG: The capacity check uses the negative length of a deferred array.
         // Its capacity can remain smaller than its eventual length.
         std::uint32_t deferred = size < 0 ? 0u - static_cast<std::uint32_t>(size) : 0;
+        reserveRecords(state.arrays, left);
         state.arrays.push_back({id, std::max(size, capacity), {}, deferred});
     }
-    std::unordered_map<std::uint32_t, std::size_t> tableIds;
-    std::unordered_map<std::uint32_t, std::size_t> instanceIds;
     if (!in.cookie("TABL")) {
         return false;
     }
     for (int left = number(); left > 0 && in.good(); --left) {
         auto id = in.u32();
-        tableIds[id] = state.tables.size();
+        reserveRecords(state.tables, left);
         state.tables.push_back({id, 0, {}});
     }
     if (!in.cookie("INST")) {
@@ -309,36 +357,34 @@ bool readStory(Reader& in, StoryState& state, const LoadStoryLocation& loadLocat
     }
     for (auto left = in.u32(); left && in.good(); --left) {
         auto id = in.u32();
-        instanceIds[id] = state.instances.size();
+        reserveRecords(state.instances, left);
         state.instances.push_back({static_cast<std::int32_t>(id), 0, {}});
     }
 
     if (!in.cookie("ARRA")) {
         return false;
     }
+    RecordIndex arrayIds(state.arrays);
     for (auto left = in.u32(); left && in.good(); --left) {
-        auto it = arrayIds.find(in.u32());
+        auto index = arrayIds.find(in.u32());
         // ORIGINAL_BUG: A missing array is skipped without consuming its cells.
-        if (it == arrayIds.end()) {
-            continue;
-        }
-        auto [index, size] = it->second;
-        if (!values(in, state.arrays[index].cells, size)) {
+        if (index && !values(in, state.arrays[*index].cells, arraySizes[*index])) {
             return false;
         }
     }
     if (!in.cookie("TABL")) {
         return false;
     }
+    RecordIndex tableIds(state.tables);
     for (int left = number(); left > 0 && in.good(); --left) {
-        auto it = tableIds.find(in.u32());
+        auto index = tableIds.find(in.u32());
         auto lastKey = in.u32();
         auto entries = number();
         // ORIGINAL_BUG: An unknown table ID skips even its entry payload.
-        if (it == tableIds.end()) {
+        if (!index) {
             continue;
         }
-        auto& table = state.tables[it->second];
+        auto& table = state.tables[*index];
         table.lastIntegerKey = lastKey;
         for (int j = 0; j < entries; ++j) {
             SavedValue key;
@@ -346,6 +392,7 @@ bool readStory(Reader& in, StoryState& state, const LoadStoryLocation& loadLocat
             if (!readValue(in, key) || !readValue(in, value)) {
                 return false;
             }
+            reserveRecords(table.entries, entries - j);
             table.entries.emplace_back(key, value);
         }
     }
@@ -358,17 +405,19 @@ bool readStory(Reader& in, StoryState& state, const LoadStoryLocation& loadLocat
         if (!values(in, o.variables, in.u32())) {
             return false;
         }
+        reserveRecords(state.classes, left);
         state.classes.push_back(std::move(o));
     }
     if (!in.cookie("INST")) {
         return false;
     }
+    RecordIndex instanceIds(state.instances);
     for (auto left = in.u32(); left && in.good(); --left) {
-        auto it = instanceIds.find(in.u32());
-        if (it == instanceIds.end()) {
+        auto index = instanceIds.find(in.u32());
+        if (!index) {
             return false;
         }
-        auto& o = state.instances[it->second];
+        auto& o = state.instances[*index];
         o.classId = number();
         if (!values(in, o.variables, in.u32())) {
             return false;
@@ -393,6 +442,7 @@ bool readStory(Reader& in, StoryState& state, const LoadStoryLocation& loadLocat
         if (!values(in, t.stack, used)) {
             return false;
         }
+        reserveRecords(state.tasks, left);
         state.tasks.push_back(std::move(t));
     }
     return in.good();

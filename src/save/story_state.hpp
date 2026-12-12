@@ -101,6 +101,23 @@ bool readValue(Reader&, SavedValue&);
 // Apply the tag's load behavior to a destination that can already hold a value.
 bool restoreValue(SavedValue& destination, SavedValue source, const ReferenceExists& referenceExists);
 bool writeStory(Writer&, const StoryState&);
+
+// The live VM can supply the two ARRA passes directly, without snapshotting every cell.
+struct ArrayHeader {
+    std::uint32_t id;
+    std::int32_t capacity;
+    std::uint32_t deferredLength;
+    std::size_t cellCount;
+};
+
+struct StoryArraySource {
+    std::size_t count;
+    std::function<ArrayHeader(std::size_t)> header;
+    std::function<void(Writer&, std::size_t)> writeCells;
+};
+
+bool writeStory(Writer&, const StoryState&, const StoryArraySource&);
+
 // Decodes the version-4 STOR records including all tasks. Live VM restoration
 // additionally resolves IDs, patches bytecode PCs and requeues eligible tasks.
 using LoadStoryLocation = std::function<bool(std::string_view)>;

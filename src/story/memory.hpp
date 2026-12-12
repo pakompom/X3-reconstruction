@@ -143,21 +143,21 @@ private:
 };
 
 // A native buffer can be larger or smaller than its C++ backing store on a 64-bit host.
-class AllocationStorage {
+template <class Owner> class AllocationTracker {
 public:
-    explicit AllocationStorage(AllocationClass kind) : kind_(kind) {}
+    explicit AllocationTracker(AllocationClass kind) : kind_(kind) {}
 
-    AllocationStorage(const AllocationStorage&) = delete;
-    AllocationStorage& operator=(const AllocationStorage&) = delete;
+    AllocationTracker(const AllocationTracker&) = delete;
+    AllocationTracker& operator=(const AllocationTracker&) = delete;
 
-    AllocationStorage(AllocationStorage&& rhs) noexcept
-        : owner_(std::move(rhs.owner_)), kind_(rhs.kind_), bytes_(std::exchange(rhs.bytes_, 0)),
+    AllocationTracker(AllocationTracker&& rhs) noexcept
+        : owner_(std::exchange(rhs.owner_, {})), kind_(rhs.kind_), bytes_(std::exchange(rhs.bytes_, 0)),
           count_(std::exchange(rhs.count_, 0)) {}
 
-    AllocationStorage& operator=(AllocationStorage&& rhs) noexcept {
+    AllocationTracker& operator=(AllocationTracker&& rhs) noexcept {
         if (this != &rhs) {
             clear();
-            owner_ = std::move(rhs.owner_);
+            owner_ = std::exchange(rhs.owner_, {});
             kind_ = rhs.kind_;
             bytes_ = std::exchange(rhs.bytes_, 0);
             count_ = std::exchange(rhs.count_, 0);
@@ -165,11 +165,11 @@ public:
         return *this;
     }
 
-    ~AllocationStorage() {
+    ~AllocationTracker() {
         clear();
     }
 
-    void bind(const std::shared_ptr<StoryMemory>& owner) {
+    void bind(const Owner& owner) {
         if (owner_ == owner) {
             return;
         }
@@ -228,10 +228,12 @@ public:
     }
 
 private:
-    std::shared_ptr<StoryMemory> owner_;
+    Owner owner_{};
     AllocationClass kind_;
     std::uint32_t bytes_{};
     std::uint32_t count_{};
 };
+
+using AllocationStorage = AllocationTracker<std::shared_ptr<StoryMemory>>;
 
 } // namespace x3::story

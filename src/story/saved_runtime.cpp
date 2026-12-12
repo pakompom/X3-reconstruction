@@ -70,7 +70,6 @@ bool registerHeapValue(const std::shared_ptr<H>& heap, system::HashTable<WeakHea
         if (!id) {
             throw StoryFormatError("story heap ids exhausted");
         }
-        object->id = std::uint32_t(id);
     }
     constexpr bool kIsArray = std::is_same_v<T, Array>;
     constexpr bool kIsTable = std::is_same_v<T, Table>;
@@ -78,22 +77,24 @@ bool registerHeapValue(const std::shared_ptr<H>& heap, system::HashTable<WeakHea
                            : kIsTable ? AllocationClass::Table
                                       : AllocationClass::String;
     constexpr unsigned kBytes = kIsArray ? 20 : kIsTable ? 24 : 12;
+    auto& release = kIsArray ? heap->releaseArray : kIsTable ? heap->releaseTable : heap->releaseString;
+    if (!release) {
+        release = std::make_shared<std::function<void(std::uint32_t)>>(
+            [owner = std::weak_ptr<H>(heap), memory = heap->memory, member](std::uint32_t key) {
+                if (auto directory = owner.lock()) {
+                    (directory.get()->*member).remove(std::bit_cast<Int>(key));
+                }
+                memory->release(kKind, kBytes);
+            });
+    }
     if constexpr (kIsArray) {
-        object->elements.bindMemory(heap->memory);
-    }
-    if constexpr (kIsTable) {
-        object->bindMemory(heap->memory);
-    }
-    if constexpr (std::is_same_v<T, HeapString>) {
+        object->elements.bindMemory(heap->memory.get());
+    } else if constexpr (kIsTable) {
+        object->bindMemory(heap->memory.get());
+    } else {
         object->trackText();
     }
-    object->registration =
-        std::make_shared<HeapEntry>([owner = std::weak_ptr<H>(heap), memory = heap->memory, member, id] {
-            if (auto directory = owner.lock()) {
-                (directory.get()->*member).remove(id);
-            }
-            memory->release(kKind, kBytes);
-        });
+    object->registerAt(release, std::uint32_t(id));
     object.block->registeredWith = heap->memory.get();
     heap->memory->allocate(kKind, kBytes);
     return true;
@@ -147,18 +148,19 @@ WireValue pack(const Value& value) {
     throw StoryFormatError("unknown runtime value tag");
 }
 
-template <class T> const T& lookup(const std::unordered_map<std::uint32_t, T>& values, std::uint32_t id) {
-    auto it = values.find(id);
-    if (it == values.end()) {
-        throw StoryFormatError("unresolved Story heap reference " + std::to_string(id));
+template <class T> HeapRef<T> lookup(const system::HashTable<WeakHeapRef<T>>& values, std::uint32_t id) {
+    if (auto* entry = values.find(std::bit_cast<Int>(id))) {
+        if (auto ref = entry->lock()) {
+            return ref;
+        }
     }
-    return it->second;
+    throw StoryFormatError("unresolved Story heap reference " + std::to_string(id));
 }
 
 struct Directories {
-    std::unordered_map<std::uint32_t, HeapStringRef> strings;
-    std::unordered_map<std::uint32_t, ArrayRef> arrays;
-    std::unordered_map<std::uint32_t, TableRef> tables;
+    const system::HashTable<WeakHeapRef<HeapString>>& strings;
+    const system::HashTable<WeakHeapRef<Array>>& arrays;
+    const system::HashTable<WeakHeapRef<Table>>& tables;
     const Runtime& runtime;
 
     // SV_Load. Linux 0x080a27d0 | Windows 0x004bce00
@@ -202,6 +204,14 @@ struct Directories {
         }
     }
 };
+
+// A slot transfer can discard each section as soon as the runtime has consumed it.
+// Callers restoring a reusable snapshot keep their records.
+template <class T> void releaseRecords(std::vector<T>& records) {
+    std::vector<T>().swap(records);
+}
+
+template <class T> void releaseRecords(const std::vector<T>&) {}
 
 // SB_GetRequiredFrameDepth. Linux 0x080a4710 | Windows 0x004beb40
 std::size_t requiredDepth(const Runtime& vm, const Task& task) {
@@ -445,8 +455,31 @@ Runtime::~Runtime() {
     }
 }
 
-// SB_SaveGame. Linux 0x080a1930 | Windows 0x004bbe60
 save::StoryState Runtime::saveState() {
+    return captureState(nullptr);
+}
+
+bool Runtime::writeState(save::Writer& out) {
+    // Keep an ordered list of references for both ARRA passes. Packing each cell only
+    // as it reaches the writer avoids duplicating the largest section of a live game.
+    std::vector<ArrayRef> arrays;
+    auto state = captureState(&arrays);
+    auto header = [&](std::size_t i) {
+        const auto& a = *arrays[i];
+        const auto& cells = a.elements;
+        return save::ArrayHeader{a.id, cells.capacity(), cells.deferred() ? std::uint32_t(cells.size()) : 0,
+                                 cells.deferred() ? 0 : cells.size()};
+    };
+    auto writeCells = [&](save::Writer& writer, std::size_t i) {
+        for (const auto& cell : arrays[i]->elements) {
+            save::writeValue(writer, pack(cell));
+        }
+    };
+    return save::writeStory(out, state, {arrays.size(), header, writeCells});
+}
+
+// SB_SaveGame. Linux 0x080a1930 | Windows 0x004bbe60
+save::StoryState Runtime::captureState(std::vector<ArrayRef>* liveArrays) {
     save::StoryState out;
     out.location = program().location;
     out.compileMarker = program().compileMarker;
@@ -469,30 +502,45 @@ save::StoryState Runtime::saveState() {
     });
     // Scan every live container exactly once, including cycles outside of object/task variables.
     std::vector<Value> containers;
+    containers.reserve(heap_->arrays.count() + heap_->tables.count());
     auto collect = [&](Int, const auto& ref) { containers.emplace_back(ref); };
     eachLive(heap_->arrays, collect);
     eachLive(heap_->tables, collect);
     for (const auto& entry : containers) {
         visitContainerCells(entry, [&](Value& cell) { registerValue(cell); });
     }
+    releaseRecords(containers);
     out.cursors = {instances_.keyCursor(), heap_->arrays.keyCursor(), heap_->tables.keyCursor(),
                    tasks_.keyCursor(), heap_->strings.keyCursor()};
+    out.strings.reserve(heap_->strings.count());
     eachLive(heap_->strings, [&](Int id, const auto& string) {
         out.strings.push_back({std::uint32_t(id), string->text.c_str()});
     });
+    if (liveArrays) {
+        liveArrays->reserve(heap_->arrays.count());
+    } else {
+        out.arrays.reserve(heap_->arrays.count());
+    }
     eachLive(heap_->arrays, [&](Int id, const auto& array) {
+        if (liveArrays) {
+            liveArrays->push_back(array);
+            return;
+        }
         save::SavedArray record{std::uint32_t(id), static_cast<Int>(array->elements.capacity()), {}};
         if (array->elements.deferred()) {
             record.deferredLength = std::uint32_t(array->elements.size());
         } else {
+            record.cells.reserve(array->elements.size());
             for (auto& child : array->elements) {
                 record.cells.push_back(pack(child));
             }
         }
         out.arrays.push_back(std::move(record));
     });
+    out.tables.reserve(heap_->tables.count());
     eachLive(heap_->tables, [&](Int id, const auto& table) {
         save::SavedTable record{std::uint32_t(id), std::uint32_t(table->keyCursor()), {}};
+        record.entries.reserve(table->size());
         const Value* key = nullptr;
         for (std::size_t i = 0; i < table->size(); ++i) {
             key = table->nextKey(program(), key);
@@ -508,15 +556,19 @@ save::StoryState Runtime::saveState() {
     });
     auto packObject = [](const ObjectIdentity& object) {
         save::SavedObject record{object.id, object.type->id, {}};
+        record.variables.reserve(object.variables.size());
         for (const auto& cell : object.variables) {
             record.variables.push_back(pack(cell));
         }
         return record;
     };
+    out.classes.reserve(classObjects_.size());
     for (const auto& object : classObjects_) {
         out.classes.push_back(packObject(*object));
     }
+    out.instances.reserve(instances_.count());
     each(instances_, [&](Int, const auto& object) { out.instances.push_back(packObject(*object)); });
+    out.tasks.reserve(tasks_.count());
     each(tasks_, [&](Int id, TaskHandle& task) {
         save::SavedTask record;
         record.id = id;
@@ -530,6 +582,7 @@ save::StoryState Runtime::saveState() {
         record.state =
             task->state == TaskState::WaitingForNative ? STORY_TASK_SUSPENDED : STORY_TASK_RUNNABLE;
         record.currentObject = task->object;
+        record.stack.reserve(task->stack.size());
         for (auto it = task->stack.rbegin(); it != task->stack.rend(); ++it) {
             record.stack.push_back(pack(*it));
         }
@@ -538,8 +591,16 @@ save::StoryState Runtime::saveState() {
     return out;
 }
 
-// SB_LoadGame, following the location load and version-4 STOR read. Linux 0x080a2cd0 | Windows 0x004bd050
 bool Runtime::restoreState(const save::StoryState& state, const RestoredCompletion& externalReply) {
+    return restoreStateImpl(state, externalReply);
+}
+
+bool Runtime::restoreState(save::StoryState&& state, const RestoredCompletion& externalReply) {
+    return restoreStateImpl(state, externalReply);
+}
+
+// SB_LoadGame, following the location load and version-4 STOR read. Linux 0x080a2cd0 | Windows 0x004bd050
+template <class State> bool Runtime::restoreStateImpl(State& state, const RestoredCompletion& externalReply) {
     Runtime next(program(), false);
     Activation restoreHeap(next);
     {
@@ -552,7 +613,12 @@ bool Runtime::restoreState(const save::StoryState& state, const RestoredCompleti
     next.heap_->arrays = heap_->arrays.emptyWithSameLayout();
     next.heap_->tables = heap_->tables.emptyWithSameLayout();
     next.heap_->strings = heap_->strings.emptyWithSameLayout();
-    Directories directory{{}, {}, {}, next};
+    // Keep forward references alive in save order and resolve IDs through the VM's own directories.
+    // A second set of hash tables would duplicate millions of entries in a large universe.
+    Directories directory{next.heap_->strings, next.heap_->arrays, next.heap_->tables, next};
+    std::vector<HeapStringRef> strings;
+    std::vector<ArrayRef> arrays;
+    std::vector<TableRef> tables;
     const Patch* patch = nullptr;
     if (program().compileMarker != state.compileMarker) {
         auto p = program().patches.find(state.compileMarker ? state.compileMarker : 1);
@@ -572,36 +638,27 @@ bool Runtime::restoreState(const save::StoryState& state, const RestoredCompleti
         next.heap_->strings.setKeyCursor(state.cursors.string);
         next.heap_->arrays.setKeyCursor(state.cursors.array);
         next.heap_->tables.setKeyCursor(state.cursors.table);
-        for (const auto& record : state.strings) {
-            auto s = makeHeapRef<HeapString>(record.text, record.id);
+        strings.reserve(state.strings.size());
+        for (auto& record : state.strings) {
+            auto s = makeHeapRef<HeapString>(std::move(record.text), record.id);
             registerHeapValue(next.heap_, &Heap::strings, s, true);
-            directory.strings.emplace(record.id, s);
+            strings.push_back(std::move(s));
         }
+        releaseRecords(state.strings);
+        arrays.reserve(state.arrays.size());
         for (const auto& record : state.arrays) {
             auto a = makeHeapRef<Array>();
             a->id = record.id;
-            if (record.deferredLength) {
-                if (!record.cells.empty()) {
-                    throw StoryFormatError("saved deferred array also has values");
-                }
-                a->elements.allocateZeroes(record.deferredLength);
-            } else {
-                a->elements.resize(record.cells.size(), Value{});
-            }
-            // ORIGINAL_BUG: SB_LoadGame compares against the signed size. A deferred
-            // array can retain a capacity below its absolute length, even a negative one.
-            const auto wireSize = record.deferredLength ? std::bit_cast<Int>(0u - record.deferredLength)
-                                                        : static_cast<Int>(record.cells.size());
-            a->elements.restoreCapacity(std::max(wireSize, record.capacity));
             registerHeapValue(next.heap_, &Heap::arrays, a, true);
-            directory.arrays.emplace(record.id, a);
+            arrays.push_back(std::move(a));
         }
+        tables.reserve(state.tables.size());
         for (const auto& record : state.tables) {
             auto t = makeHeapRef<Table>();
             t->id = record.id;
             t->restoreKeyCursor(std::bit_cast<Int>(record.lastIntegerKey));
             registerHeapValue(next.heap_, &Heap::tables, t, true);
-            directory.tables.emplace(record.id, t);
+            tables.push_back(std::move(t));
         }
         for (const auto& inst : state.instances) {
             if (inst.id >= -1 || next.instances_.contains(~inst.id)) {
@@ -614,19 +671,40 @@ bool Runtime::restoreState(const save::StoryState& state, const RestoredCompleti
             next.instances_.add(~inst.id, ObjectIdentity::create(inst.id, type));
             next.memory()->allocate(AllocationClass::ObjectData, kInstanceHeaderBytes);
         }
-        for (const auto& record : state.arrays) {
-            auto& a = *lookup(directory.arrays, record.id);
-            for (std::size_t i = 0; i < record.cells.size(); ++i) {
-                a.elements[i] = directory.unpack(record.cells[i]);
+        // Allocate live cells as we release each saved buffer. All IDs are already valid,
+        // so cycles and references to arrays later in the file need no special handling.
+        for (std::size_t n = 0; n < arrays.size(); ++n) {
+            auto& record = state.arrays[n];
+            auto& cells = arrays[n]->elements;
+            if (record.deferredLength) {
+                if (!record.cells.empty()) {
+                    throw StoryFormatError("saved deferred array also has values");
+                }
+                cells.allocateZeroes(record.deferredLength);
+            } else {
+                cells.resize(record.cells.size(), Value{});
             }
+            // ORIGINAL_BUG: SB_LoadGame compares against the signed size. A deferred
+            // array can retain a capacity below its absolute length, even a negative one.
+            const auto wireSize = record.deferredLength ? std::bit_cast<Int>(0u - record.deferredLength)
+                                                        : static_cast<Int>(record.cells.size());
+            cells.restoreCapacity(std::max(wireSize, record.capacity));
+            for (std::size_t i = 0; i < record.cells.size(); ++i) {
+                cells[i] = directory.unpack(record.cells[i]);
+            }
+            releaseRecords(record.cells);
         }
-        for (const auto& record : state.tables) {
-            auto& t = *lookup(directory.tables, record.id);
+        releaseRecords(state.arrays);
+        for (std::size_t n = 0; n < tables.size(); ++n) {
+            auto& record = state.tables[n];
+            auto& t = *tables[n];
             for (const auto& [k, v] : record.entries) {
                 auto key = directory.unpack(k);
                 t.add(program(), key, directory.unpack(v));
             }
+            releaseRecords(record.entries);
         }
+        releaseRecords(state.tables);
         auto restoreVariables = [&](const save::SavedObject& record, bool instance) {
             auto* object = next.findObject(record.id);
             const auto* cls = object->type;
@@ -677,6 +755,8 @@ bool Runtime::restoreState(const save::StoryState& state, const RestoredCompleti
         for (auto& inst : state.instances) {
             restoreVariables(inst, true);
         }
+        releaseRecords(state.classes);
+        releaseRecords(state.instances);
         for (const auto& record : state.tasks) {
             if (record.state != 1 && record.state != 2) {
                 continue;
@@ -718,12 +798,13 @@ bool Runtime::restoreState(const save::StoryState& state, const RestoredCompleti
             auto& queue = record.state == STORY_TASK_RUNNABLE ? next.runnable_ : next.suspended_;
             task->queuePosition = queue.insert(queue.end(), task);
         }
+        releaseRecords(state.tasks);
     } catch (const StoryFormatError&) {
         // Break cycles in the private, partially restored graph before dropping its directories.
-        for (auto& [id, a] : directory.arrays) {
+        for (auto& a : arrays) {
             a->elements.allocateZeroes(0);
         }
-        for (auto& [id, t] : directory.tables) {
+        for (auto& t : tables) {
             t->clear();
         }
         return false;
