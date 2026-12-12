@@ -55,7 +55,6 @@ add_library(x3 STATIC
     src/engine3d/assets/shader_parameter.cpp
     src/engine3d/assets/skins.cpp
     src/engine3d/assets/table_scenes.cpp
-    src/engine3d/assets/xbox_texture_export.cpp
     src/engine3d/collision/collision.cpp
     src/engine3d/collision/collision_tree.cpp
     src/engine3d/collision/model_collision.cpp

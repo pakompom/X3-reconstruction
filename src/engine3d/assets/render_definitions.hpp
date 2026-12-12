@@ -164,7 +164,6 @@ public:
     Word B3D_GetTextureID(std::string_view name, bool loadOriginal = false);
     std::string_view textureName(std::int16_t id) const;
     bool readMaterials(types::EgoReader* file);
-    void writeXboxTextureResourceFiles() const;
     bool readLights(types::EgoReader* file);
     bool readParticles(types::EgoReader* file);
     void readLensflares(types::EgoReader* file, ResourceCatalog& catalog);

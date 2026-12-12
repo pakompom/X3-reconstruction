@@ -154,9 +154,6 @@ void Game::CL_InitGame(const LaunchOptions& options) {
     }
     data.B3D_LoadMaterialAndInterfaceResources(services.report);
     loading.openFrameDisplays();
-    if (settings.profilingFlags & system::ProfilingFlag::GenerateTextureResources) {
-        data.rendering.writeXboxTextureResourceFiles();
-    }
     data.bodies.convertTextBodies = (settings.profilingFlags & system::ProfilingFlag::ConvertBodies) != 0;
     if (data.bodies.convertTextBodies) {
         data.bodies.B3DB_ConvertAllBodiesToBinary();
