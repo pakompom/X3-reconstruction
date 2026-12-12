@@ -107,11 +107,10 @@ struct SceneResources {
     virtual ~SceneResources() = default;
 };
 
-class CutLoadWorkspace;
 std::optional<Cut> readTextCut(std::span<const std::uint8_t> bytes, Word id, SceneResources& resources,
-                               Diagnostic report = nullptr, CutLoadWorkspace* workspace = nullptr);
+                               Diagnostic report = nullptr);
 std::optional<Cut> readBinaryCut(std::span<const std::uint8_t> bytes, Word id, SceneResources& resources,
-                                 Diagnostic report = nullptr, CutLoadWorkspace* workspace = nullptr);
+                                 Diagnostic report = nullptr);
 bool readPathState(types::EgoReader& stream, std::uint32_t flags, Word& time, MotionPath& path,
                    Diagnostic report = nullptr);
 void preparePositionKeys(std::span<PositionKey> keys);

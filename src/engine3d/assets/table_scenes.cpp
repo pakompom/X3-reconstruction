@@ -133,8 +133,8 @@ Cut* TableScenes::loadCut(Word id) {
     auto bytes = assets_.readPreferred(stem, "pbb bob pbd bod", language_);
     if (bytes) {
         bool binary = bytes->size() >= 3 && std::equal(bytes->begin(), bytes->begin() + 3, "CUT");
-        auto scene = binary ? readBinaryCut(*bytes, id, *this, report, &keys_)
-                            : readTextCut(types::terminateUnpackedText(*bytes), id, *this, report, &keys_);
+        auto scene = binary ? readBinaryCut(*bytes, id, *this, report)
+                            : readTextCut(types::terminateUnpackedText(*bytes), id, *this, report);
         if (scene) {
             auto unloaded = unloadedCuts_.extract(id);
             if (!unloaded.empty()) {

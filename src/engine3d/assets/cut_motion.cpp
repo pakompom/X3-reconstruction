@@ -1,5 +1,4 @@
 #include "cut_scene.hpp"
-#include "load_workspace.hpp"
 #include "types/ego_reader.hpp"
 
 #include <algorithm>
@@ -161,9 +160,8 @@ void visitTrack(const system::NativeVector<Key, 4>& keys, Word time, Visit visit
 } // namespace
 
 // Linux 0x0808e310 | Windows 0x004acc60
-template <class Tracks>
-static bool decodePathState(types::EgoReader& in, std::uint32_t flags, Word& time, Tracks& path,
-                            Diagnostic report) {
+bool readPathState(types::EgoReader& in, std::uint32_t flags, Word& time, MotionPath& path,
+                   Diagnostic report) {
     auto append = [&](auto& track, const auto& key) {
         track.push_back(key);
         // ORIGINAL_BEHAVIOR: The 20,000th key is stored, then the whole cut is rejected.
@@ -235,16 +233,6 @@ static bool decodePathState(types::EgoReader& in, std::uint32_t flags, Word& tim
     time = add(time, duration);
     (void)in.integer(); // Exporter's next-state field is consumed and ignored.
     return !in.failed();
-}
-
-bool readPathState(types::EgoReader& in, std::uint32_t flags, Word& time, MotionPath& path,
-                   Diagnostic report) {
-    return decodePathState(in, flags, time, path, report);
-}
-
-bool readPathState(types::EgoReader& in, std::uint32_t flags, Word& time, CutLoadWorkspace& path,
-                   Diagnostic report) {
-    return decodePathState(in, flags, time, path, report);
 }
 
 // Linux 0x0808da70 | Windows 0x004ac310

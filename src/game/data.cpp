@@ -59,7 +59,6 @@ void GameData::B3DB_InitCatalogs(const types::Report& report) {
     readDefinition("Particles3", [&](auto* input) { return rendering.readParticles(input); }, report);
     reloadLensflaresAndDummies();
     bodies.reserveBodyWorkspace();
-    scenes.reserveCutKeys();
     // ORIGINAL_BEHAVIOR: InitCatalogs performs the archive masking pass twice in succession.
     assets.fixModelCatalogs();
     assets.fixModelCatalogs();

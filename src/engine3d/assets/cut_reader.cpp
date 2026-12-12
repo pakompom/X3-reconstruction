@@ -1,6 +1,5 @@
 #include "chunk_stream.hpp"
 #include "cut_scene.hpp"
-#include "load_workspace.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -23,6 +22,13 @@ std::optional<Cut> failed(Diagnostic report, const char* message) {
 
 // Linux 0x0808dec0 | Windows 0x004ac6b0
 void finalizeKeys(MotionPath& path, Diagnostic report) {
+    // Loaded tracks keep their keys until the cut is released and never grow again.
+    path.position.shrink_to_fit();
+    path.rotation.shrink_to_fit();
+    path.target.shrink_to_fit();
+    path.roll.shrink_to_fit();
+    path.color.shrink_to_fit();
+    path.focus.shrink_to_fit();
     // ORIGINAL_BEHAVIOR: The finalize pass prepares position splines but skips the independent look-at target array.
     preparePositionKeys(path.position);
     prepareRotationKeys(path.rotation, report);
@@ -146,8 +152,7 @@ bool textPathProperties(ChunkStream& stream, MotionPath& path, Cut& cut, SceneRe
     return false;
 }
 
-bool binaryPath(ChunkStream& stream, Cut& cut, SceneResources& resources, CutLoadWorkspace& keys,
-                Diagnostic report) {
+bool binaryPath(ChunkStream& stream, Cut& cut, SceneResources& resources, Diagnostic report) {
     auto& in = stream.in;
     if (!stream.consume("PATH")) {
         return false;
@@ -214,14 +219,13 @@ bool binaryPath(ChunkStream& stream, Cut& cut, SceneResources& resources, CutLoa
     if (states < 0) {
         return false;
     }
-    keys.begin();
     if (states) {
         if (!stream.consume("STAT")) {
             return false;
         }
         for (Word i = 0; i < states; ++i) {
             auto flags = static_cast<std::uint32_t>(in.integer()) | 0x80u;
-            if (!readPathState(in, flags, time, keys, report)) {
+            if (!readPathState(in, flags, time, path, report)) {
                 return false;
             }
         }
@@ -232,7 +236,6 @@ bool binaryPath(ChunkStream& stream, Cut& cut, SceneResources& resources, CutLoa
     if (!stream.consume("/PAT")) {
         return false;
     }
-    keys.finish(path);
     finalizeKeys(path, report);
     cut.paths.push_back(std::move(path));
     return true;
@@ -240,10 +243,7 @@ bool binaryPath(ChunkStream& stream, Cut& cut, SceneResources& resources, CutLoa
 } // namespace
 
 // Linux 0x0808fa60 | Windows 0x004ae0a0
-std::optional<Cut> readTextCut(Bytes bytes, Word id, SceneResources& resources, Diagnostic report,
-                               CutLoadWorkspace* workspace) {
-    CutLoadWorkspace fallback;
-    auto& keys = workspace ? *workspace : fallback;
+std::optional<Cut> readTextCut(Bytes bytes, Word id, SceneResources& resources, Diagnostic report) {
     ChunkStream stream(bytes, false);
     auto& in = stream.in;
     in.skipWhitespaceAndComments();
@@ -277,15 +277,13 @@ std::optional<Cut> readTextCut(Bytes bytes, Word id, SceneResources& resources, 
         } else if (path.bodyOrCutId == -99999) {
             path.bodyOrCutId = resources.resolveBody(path.resource);
         }
-        keys.begin();
         Word time = 0;
         while (in.character("{") == '{') {
             auto flags = cut.version <= 1 ? 1u : static_cast<std::uint32_t>(in.integer()) | 0x80u;
-            if (!readPathState(in, flags, time, keys, report) || in.character("}") != '}') {
+            if (!readPathState(in, flags, time, path, report) || in.character("}") != '}') {
                 return failed(report, "J3D_LoadCut2: invalid path state");
             }
         }
-        keys.finish(path);
         finalizeKeys(path, report);
         cut.paths.push_back(std::move(path));
     }
@@ -293,10 +291,7 @@ std::optional<Cut> readTextCut(Bytes bytes, Word id, SceneResources& resources, 
 }
 
 // Linux 0x0808ec00 | Windows 0x004ad470
-std::optional<Cut> readBinaryCut(Bytes bytes, Word id, SceneResources& resources, Diagnostic report,
-                                 CutLoadWorkspace* workspace) {
-    CutLoadWorkspace fallback;
-    auto& keys = workspace ? *workspace : fallback;
+std::optional<Cut> readBinaryCut(Bytes bytes, Word id, SceneResources& resources, Diagnostic report) {
     ChunkStream stream(bytes, true);
     if (!stream.consume("CUT1")) {
         return failed(report, "J3D_LoadCutBin: main cut chunk not found");
@@ -315,7 +310,7 @@ std::optional<Cut> readBinaryCut(Bytes bytes, Word id, SceneResources& resources
         return failed(report, "J3D_LoadCutBin: invalid path count");
     }
     for (Word i = 0; i < count; ++i) {
-        if (!binaryPath(stream, cut, resources, keys, report)) {
+        if (!binaryPath(stream, cut, resources, report)) {
             return failed(report, "J3D_LoadCutBin: invalid path");
         }
     }

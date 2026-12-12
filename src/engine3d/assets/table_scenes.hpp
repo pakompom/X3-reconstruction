@@ -1,7 +1,6 @@
 #pragma once
 
 #include "cut_scene.hpp"
-#include "load_workspace.hpp"
 #include "resource_catalog.hpp"
 #include "types/object_types.hpp"
 #include "vfs/asset_store.hpp"
@@ -45,10 +44,6 @@ public:
     const EmbeddedBody* embeddedBody(Word id) const;
     void clear();
 
-    void reserveCutKeys() {
-        keys_.reserve();
-    }
-
     const auto& loadedCuts() const {
         return cuts_;
     }
@@ -68,7 +63,6 @@ public:
 private:
     const vfs::AssetStore& assets_;
     ResourceCatalog& catalog_;
-    CutLoadWorkspace keys_;
     const types::ObjectDatabase& types_;
     int language_;
     std::map<Word, Cut> cuts_;
