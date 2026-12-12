@@ -725,7 +725,7 @@ struct TextureTransfers {
         return true;
     }
 
-    Com<IDirect3DBaseTexture9> upload(IDirect3DDevice9* device, const video::Bitmap& bitmap) const {
+    Com<IDirect3DBaseTexture9> upload(IDirect3DDevice9* device, video::Bitmap& bitmap) const {
         Com<IDirect3DBaseTexture9> result;
         if (auto* original = bitmap.deviceTexture.get()) {
             Com<IDirect3DDevice9> owner;
@@ -733,6 +733,9 @@ struct TextureTransfers {
                 original->AddRef();
                 result.reset(original);
                 return result;
+            }
+            if (!bitmap.restorePixels()) {
+                return {};
             }
         }
         if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.faces[0].empty()) {

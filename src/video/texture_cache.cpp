@@ -89,7 +89,7 @@ BitmapRef TextureCanvas::TC_GetTextureEBM(int id, bool skipUpload) {
         return {};
     }
     auto bitmap = TC_LoadOriginalTexture(index);
-    if (bitmap && bitmap->ddsSource) {
+    if (bitmap && (bitmap->ddsSource || bitmap->faces[0].empty())) {
         if (!bitmap->restorePixels() || slots_[index].bitmap != bitmap) {
             return {};
         }

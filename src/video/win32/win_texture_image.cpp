@@ -119,7 +119,8 @@ std::optional<Pixels> layout(D3DFORMAT format) {
     }
 }
 
-bool copyPixels(IDirect3DSurface9& surface, D3DSURFACE_DESC desc, Pixels pixels, Bitmap& bitmap, int face) {
+bool copyPixels(IDirect3DSurface9& surface, D3DSURFACE_DESC desc, Pixels pixels, Bitmap& bitmap, int face,
+                bool headerOnly = false) {
     const int rows = pixels.blocks ? (desc.Height + 3) / 4 : desc.Height;
     const int columns = pixels.blocks ? (desc.Width + 3) / 4 : desc.Width;
     const int pitch = columns * pixels.bytes;
@@ -139,19 +140,22 @@ bool copyPixels(IDirect3DSurface9& surface, D3DSURFACE_DESC desc, Pixels pixels,
     if (locked.Pitch < pitch || !locked.pBits) {
         return false;
     }
+    if (!face && bitmap.faces[0].empty()) {
+        bitmap.planeRowBytes = locked.Pitch;
+        bitmap.storageFormat = pixels.format;
+    }
+    if (headerOnly) {
+        return true;
+    }
     ImageLevel level{int(desc.Width), int(desc.Height), pixels.format, vfs::Bytes(std::size_t(pitch) * rows)};
     for (int row = 0; row < rows; ++row) {
         std::memcpy(level.pixels.data() + std::size_t(row) * pitch,
                     static_cast<const BYTE*>(locked.pBits) + std::size_t(row) * locked.Pitch, pitch);
     }
-    if (!face && bitmap.faces[0].empty()) {
-        bitmap.planeRowBytes = locked.Pitch;
-    }
     bitmap.faces[face].push_back(std::move(level));
     return true;
 }
 
-// Retain each native mip for bitmap locks, save capture and device recreation.
 bool readLevel(IDirect3DDevice9& device, const D3DXImages& dx, IDirect3DSurface9& surface, Bitmap& bitmap,
                int face = 0) {
     D3DSURFACE_DESC desc{};
@@ -175,6 +179,35 @@ bool readLevel(IDirect3DDevice9& device, const D3DXImages& dx, IDirect3DSurface9
         return false;
     }
     return copyPixels(*staging.value, desc, *layout(target), bitmap, face);
+}
+
+bool readTexture(IDirect3DDevice9& device, IDirect3DBaseTexture9& texture, Bitmap& bitmap,
+                 const D3DSURFACE_DESC* material = nullptr) {
+    // Managed textures already have a lockable system copy that survives Reset.
+    // Read just the driver pitch and format until a CPU consumer needs the mips.
+    const auto header =
+        material && material->Pool == D3DPOOL_MANAGED ? layout(material->Format) : std::nullopt;
+    for (int face = 0; face < (bitmap.cube ? 6 : 1); ++face) {
+        for (int level = 0; level < bitmap.requestedLevels; ++level) {
+            Object<IDirect3DSurface9> surface;
+            if (!deviceCall([&] {
+                    return bitmap.cube ? static_cast<IDirect3DCubeTexture9&>(texture).GetCubeMapSurface(
+                                             D3DCUBEMAP_FACES(face), level, &surface.value)
+                                       : static_cast<IDirect3DTexture9&>(texture).GetSurfaceLevel(
+                                             level, &surface.value);
+                })) {
+                return false;
+            }
+            if (header && !face && !level &&
+                copyPixels(*surface.value, *material, *header, bitmap, face, true)) {
+                return true;
+            }
+            if (!readLevel(device, imageLibrary(), *surface.value, bitmap, face)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 // S_InitSurfaceFormat / S3D_EbmGetPixelFormatFromDPF. Windows 0x004f61e0, 0x004eacd0.
@@ -224,7 +257,6 @@ void setSurfaceFormat(Bitmap& bitmap, const D3DSURFACE_DESC& desc, int deviceDep
     if (bitmap.depth) {
         bitmap.planeBytes = int(std::uint64_t(bitmap.planeRowBytes) * desc.Height / bitmap.depth);
     }
-    bitmap.storageFormat = bitmap.faces[0].front().format;
 }
 }
 
@@ -234,6 +266,23 @@ void ReleaseDeviceResource::operator()(IDirect3DBaseTexture9* texture) const noe
 
 void ReleaseDeviceResource::operator()(IDirect3DSurface9* surface) const noexcept {
     surface->Release();
+}
+
+bool Bitmap::readDevicePixels() {
+    if (!deviceTexture || !faces[0].empty()) {
+        return !faces[0].empty();
+    }
+    Object<IDirect3DDevice9> device;
+    Bitmap image;
+    image.cube = cube;
+    image.requestedLevels = requestedLevels;
+    if (FAILED(deviceTexture->GetDevice(&device.value)) ||
+        !readTexture(*device.value, *deviceTexture, image)) {
+        return false;
+    }
+    // A failed read must leave all faces empty so that the next lock can retry.
+    faces = std::move(image.faces);
+    return true;
 }
 
 // S_ReadDDS/S_ReadJPEG/S_ReadTGA keep the D3D texture on the EBM until S_FreeSurface releases it.
@@ -320,7 +369,7 @@ bool W_RectStretch(IDirect3DDevice9& device, const Bitmap& bitmap, const RECT* f
 
 // S_ReadJPEG and S_ReadTGA. Windows 0x004f65b0, 0x004f7b60 | Linux 0x0816ae80, 0x0816b4f0
 BitmapRef TextureLoader::readDeviceImage(std::span<const std::uint8_t> bytes, std::uint32_t flags, int levels,
-                                         bool tga) const {
+                                         bool tga, bool materialMap) const {
     const auto& dx = imageLibrary();
     if (!imageDevice || !dx.info || !dx.texture || !dx.load || !dx.copy || bytes.empty() ||
         bytes.size() > UINT_MAX) {
@@ -387,22 +436,14 @@ BitmapRef TextureLoader::readDeviceImage(std::span<const std::uint8_t> bytes, st
     auto result = std::make_shared<Bitmap>();
     result->requestedLevels = texture.value ? texture->GetLevelCount() : 1;
     D3DSURFACE_DESC first{};
-    if (texture.value && FAILED(texture->GetLevelDesc(0, &first))) {
+    if (texture.value) {
+        auto* source = readable.value ? readable.value : texture.value;
+        if (FAILED(texture->GetLevelDesc(0, &first)) ||
+            !readTexture(*imageDevice, *source, *result, materialMap ? &first : nullptr)) {
+            return {};
+        }
+    } else if (FAILED(single->GetDesc(&first)) || !readLevel(*imageDevice, dx, *single.value, *result)) {
         return {};
-    }
-    IDirect3DTexture9* pixels = readable.value ? readable.value : texture.value;
-    for (int mip = 0; mip < result->requestedLevels; ++mip) {
-        Object<IDirect3DSurface9> level;
-        if (pixels && !deviceCall([&] { return pixels->GetSurfaceLevel(mip, &level.value); })) {
-            return {};
-        }
-        auto* surface = pixels ? level.value : single.value;
-        if (!pixels && FAILED(surface->GetDesc(&first))) {
-            return {};
-        }
-        if (!readLevel(*imageDevice, dx, *surface, *result)) {
-            return {};
-        }
     }
     result->opaqueTexture = opaque;
     result->flags = asTexture ? 0x4000 : 0;
@@ -414,8 +455,8 @@ BitmapRef TextureLoader::readDeviceImage(std::span<const std::uint8_t> bytes, st
 }
 
 // S_ReadDDS. Windows 0x004f57e0 | Linux 0x08169ef0
-BitmapRef TextureLoader::readDeviceDDS(std::span<const std::uint8_t> bytes, std::uint32_t flags,
-                                       int levels) const {
+BitmapRef TextureLoader::readDeviceDDS(std::span<const std::uint8_t> bytes, std::uint32_t flags, int levels,
+                                       bool materialMap) const {
     const auto& dx = imageLibrary();
     if (!imageDevice || !dx.info || !dx.texture || !dx.cube || !dx.copy || bytes.size() < 128 ||
         bytes.size() > UINT_MAX) {
@@ -464,21 +505,11 @@ BitmapRef TextureLoader::readDeviceDDS(std::span<const std::uint8_t> bytes, std:
     if (FAILED(cube ? nativeCube->GetLevelDesc(0, &first) : texture->GetLevelDesc(0, &first))) {
         return {};
     }
-    auto* sourceCube = readableCube.value ? readableCube.value : nativeCube.value;
-    auto* source = readable.value ? readable.value : texture.value;
-    for (int face = 0; face < (cube ? 6 : 1); ++face) {
-        for (int level = 0; level < result->requestedLevels; ++level) {
-            Object<IDirect3DSurface9> surface;
-            if (!deviceCall([&] {
-                    return cube ? sourceCube->GetCubeMapSurface(D3DCUBEMAP_FACES(face), level, &surface.value)
-                                : source->GetSurfaceLevel(level, &surface.value);
-                })) {
-                return {};
-            }
-            if (!readLevel(*imageDevice, dx, *surface.value, *result, face)) {
-                return {};
-            }
-        }
+    IDirect3DBaseTexture9* source =
+        cube ? static_cast<IDirect3DBaseTexture9*>(readableCube.value ? readableCube.value : nativeCube.value)
+             : (readable.value ? readable.value : texture.value);
+    if (!readTexture(*imageDevice, *source, *result, materialMap ? &first : nullptr)) {
+        return {};
     }
     result->flags = cube ? 0x42004408 : 0x4408;
     setSurfaceFormat(*result, first, 32);

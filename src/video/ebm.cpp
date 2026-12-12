@@ -133,15 +133,15 @@ BitmapRef X_GenerateEBM(std::int16_t width, std::int16_t height, std::int16_t de
 
 // S_LockDDSurfaces. Linux 0x0819eb40 | Windows 0x004f6160
 ImageLevel* Bitmap::lockPixels() {
+    auto* pixels = lockPixelsForUpload();
 #ifdef X3_D3D9
     // Mutable EBM locks expose the CPU copy. Its next upload must see edits made before the first draw.
-    if (faces[0].empty() && !ddsSource) {
-        return nullptr;
+    if (pixels) {
+        deviceTexture.reset();
+        deviceSurface.reset();
     }
-    deviceTexture.reset();
-    deviceSurface.reset();
 #endif
-    return lockPixelsForUpload();
+    return pixels;
 }
 
 ImageLevel* Bitmap::lockPixelsForUpload() {

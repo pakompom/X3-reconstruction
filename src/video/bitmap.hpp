@@ -80,6 +80,8 @@ struct Bitmap {
     std::unique_ptr<IDirect3DBaseTexture9, ReleaseDeviceResource> deviceTexture;
     std::unique_ptr<IDirect3DSurface9, ReleaseDeviceResource> deviceSurface;
 
+    bool readDevicePixels();
+
     bool usesDefaultPool() const {
         return defaultDevicePool.value_or((flags & 0x08000080) != 0);
     }
@@ -138,8 +140,10 @@ public:
     std::uint32_t rgbFormat{};
     std::uint32_t rgbaFormat{};
     IDirect3DDevice9* imageDevice{};
-    BitmapRef readDeviceImage(std::span<const std::uint8_t>, std::uint32_t flags, int levels, bool tga) const;
-    BitmapRef readDeviceDDS(std::span<const std::uint8_t>, std::uint32_t flags, int levels) const;
+    BitmapRef readDeviceImage(std::span<const std::uint8_t>, std::uint32_t flags, int levels, bool tga,
+                              bool materialMap) const;
+    BitmapRef readDeviceDDS(std::span<const std::uint8_t>, std::uint32_t flags, int levels,
+                            bool materialMap) const;
     void releaseDefaultPoolImages();
 #else
     // ORIGINAL_BUG: [port] Linux S3D_CreateRendererResources registers both zero-initialized format IDs

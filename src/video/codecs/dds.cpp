@@ -202,6 +202,11 @@ void Bitmap::discardPixels() {
 }
 
 bool Bitmap::restorePixels() {
+#ifdef X3_D3D9
+    if (deviceTexture) {
+        return readDevicePixels();
+    }
+#endif
     if (!ddsSource || !faces[0].empty()) {
         return true;
     }
