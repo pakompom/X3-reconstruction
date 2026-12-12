@@ -365,7 +365,8 @@ void reportValueError(std::string_view format, std::initializer_list<const Value
 
 // Linux 0x080ab8f0 | Windows 0x004c4150
 static std::string formatAssetString(const Program& program, std::string_view format,
-                                     std::span<const Value> values, std::size_t deferredZeros) {
+                                     std::span<const Value> values, std::size_t deferredZeros,
+                                     bool* formatsValues = nullptr) {
     format = format.substr(0, format.find('\0'));
     std::string out;
     std::size_t cursor = 0;
@@ -468,6 +469,9 @@ static std::string formatAssetString(const Program& program, std::string_view fo
         if (ch == 's') {
             appendField(arg ? stringValue(program, *arg).value_or("<invalid>") : "<invalid>");
         } else if (ch == 'a') {
+            if (formatsValues) {
+                *formatsValues = true;
+            }
             appendField(arg ? formatStoryValue(program, *arg, INT32_MAX, INT32_MAX) : "[NULL]");
         } else if (ch == 'c') {
             const auto c = static_cast<char>(nativeInteger(values, argumentIndex));
@@ -489,9 +493,13 @@ std::string formatAssetString(const Program& program, std::string_view format,
 // SE_FPrintf, SE_DMprintf and SE_Dprintf. Linux 0x080b5960 | Windows 0x004c89e0
 std::string formatTemporaryAssetString(const Program& program, std::string_view format,
                                        std::span<const Value> values) {
-    const auto size = formatAssetString(program, format, values).size() + 1;
-    auto buffer = temporaryText(size);
-    return formatAssetString(program, format, values);
+    bool formatsValues = false;
+    auto text = formatAssetString(program, format, values, 0, &formatsValues);
+    auto buffer = temporaryText(text.size() + 1);
+    if (formatsValues) {
+        return formatAssetString(program, format, values);
+    }
+    return text;
 }
 
 // Linux 0x080b5960 | Windows 0x004c89e0 (SE_DispatchNativeCommand, asset and text arms)
@@ -568,8 +576,13 @@ std::optional<NativeResult> dispatchAssetCommand(const Program& program, const v
                 }
             }
         }
-        // The measuring pass can itself allocate transient Story strings through %a.
-        auto measured = formatAssetString(program, pattern, values, deferredZeros);
+        bool formatsValues = false;
+        auto measured = formatAssetString(program, pattern, values, deferredZeros, &formatsValues);
+        // %a consumes saved Story string IDs on both passes. Embedded zeros count toward
+        // the allocation size even though only the prefix is visible to Story.
+        if (!formatsValues && measured.find('\0') == measured.npos) {
+            return nativeReturn(makeString(std::move(measured)));
+        }
         value = makeString(std::move(measured));
         auto result = formatAssetString(program, pattern, values, deferredZeros);
         result.resize(std::min(result.size(), result.find('\0')));
