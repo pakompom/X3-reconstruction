@@ -26,10 +26,6 @@ struct SceneBatchBuffer {
 struct SceneParticles {
     static constexpr std::size_t kCapacity = effects::ParticleBuffer::kPoolLimit * 6;
     effects::ParticleBuffer geometry;
-#ifndef _WIN32
-    // The GL port retains a full CPU staging area next to the dynamic device buffer.
-    system::RecordCharge<6, kCapacity * sizeof(effects::ParticleVertex)> staging{true};
-#endif
 };
 
 struct MaterialBatch {

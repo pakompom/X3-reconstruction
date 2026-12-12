@@ -42,7 +42,7 @@ std::optional<Word> literalId(std::string_view name) {
 // Both catalogs hold an extra thousand records, and grow when the dynamic
 // count reaches a multiple of a thousand (including the exactly-full case).
 template <class Entries>
-void reserveRecords(Entries& entries, std::size_t base, std::size_t dynamic, bool forceReallocation = false) {
+void reserveRecords(Entries& entries, std::size_t base, std::size_t dynamic) {
     constexpr auto kStride = std::is_same_v<typename Entries::value_type, BodyDefinition> ? 28u : 8u;
     const auto capacity = base + (dynamic / 1000 + 1) * 1000;
     if (capacity > UINT32_MAX / kStride || capacity > entries.max_size()) {
@@ -56,9 +56,6 @@ void reserveRecords(Entries& entries, std::size_t base, std::size_t dynamic, boo
         smaller.insert(smaller.end(), std::make_move_iterator(entries.begin()),
                        std::make_move_iterator(entries.end()));
         entries.swap(smaller);
-    } else if (forceReallocation) {
-        auto bytes = static_cast<std::uint32_t>(kStride * capacity);
-        system::accountRepresentedReallocation(0, bytes, bytes);
     }
 }
 
@@ -184,8 +181,6 @@ Word ResourceCatalog::cutId(std::string_view name) {
 // Linux 0x08064080 | Windows 0x00486bf0
 void ResourceCatalog::setBodyFilename(Word id, std::string_view name) {
     Word i = bodyIndex(id);
-    // ORIGINAL_DEVIATION: Retail setters and file readers overwrite the old filename without freeing it.
-    // Release the host allocation while retaining the native memory charge.
     if (hasBody(i)) {
         bodyNames_ = {};
         bodies_[i].filename.overwrite(name);
@@ -352,14 +347,14 @@ void ResourceCatalog::resetDynamicBodies() {
     }
     bodyNames_ = {};
     bodies_.resize(kBaseBodies);
-    reserveRecords(bodies_, kBaseBodies, 0, true);
+    reserveRecords(bodies_, kBaseBodies, 0);
 }
 
 // Linux 0x08063fb0 | Windows 0x00486ac0
 void ResourceCatalog::resetDynamicCuts() {
     cutNames_ = {};
     cuts_.resize(kBaseCuts);
-    reserveRecords(cuts_, kBaseCuts, 0, true);
+    reserveRecords(cuts_, kBaseCuts, 0);
 }
 
 // Linux 0x08065150 | Windows 0x00487c50
@@ -383,7 +378,7 @@ bool ResourceCatalog::readDynamic(save::Reader& in) {
                 }
                 names.emplace_back(name);
             }
-            reserveRecords(entries, base, names.size(), true);
+            reserveRecords(entries, base, names.size());
             for (auto& name : names) {
                 entries.emplace_back().filename = std::move(name);
             }

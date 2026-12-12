@@ -1,7 +1,6 @@
 #include "body_workspace.hpp"
 #include "client/exit.hpp"
 #include "model.hpp"
-#include "system/record_allocator.hpp"
 #include "video/pixel_format.hpp"
 
 #include <algorithm>
@@ -141,11 +140,8 @@ bool textMaterial(EgoReader& in, Word version, ModelBody& body, RenderDefinition
     return !in.failed();
 }
 
-// Retail charges a full face buffer for each material slot, even for points and lines.
-// Keep that accounting while growing the reusable scratch space with actual triangles.
 struct GroupScratch {
     static constexpr unsigned limit = 200000;
-    system::RecordCharge<3, limit * sizeof(ModelFace)> charge{true};
     std::vector<ModelFace> faces;
 };
 

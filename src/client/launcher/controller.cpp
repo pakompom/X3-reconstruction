@@ -43,11 +43,11 @@ BOOL CALLBACK addController(const DIDEVICEINSTANCEA* info, void* context) {
     auto row = SendMessageA(combo, CB_FINDSTRING, 0, name);
     if (row != CB_ERR) {
         if (auto* old = itemGuid(combo, static_cast<int>(row))) {
-            system::freeMemory(old, 0, system::kExternalMemory);
+            system::freeMemory(old, sizeof(GUID), 0);
         }
         SendMessageA(combo, CB_SETITEMDATA, row, reinterpret_cast<LPARAM>(guid));
     } else {
-        system::freeMemory(guid, 0, system::kExternalMemory);
+        system::freeMemory(guid, sizeof(GUID), 0);
     }
     return DIENUM_CONTINUE;
 }
@@ -122,9 +122,7 @@ void finish(HWND dialog, system::SystemState& s, bool accepted) {
             if (accepted && i == selected) {
                 std::memcpy(s.joystickGuid.data(), guid, sizeof(GUID));
             }
-            // ORIGINAL_DEVIATION: Retail Cancel leaks the controller GUIDs.
-            // Free their storage and retain the retail accounting charge.
-            system::freeMemory(guid, accepted ? sizeof(GUID) : 0, accepted ? 0 : system::kExternalMemory);
+            system::freeMemory(guid, sizeof(GUID), 0);
             SendMessageA(combo, CB_SETITEMDATA, i, 0);
         }
     }

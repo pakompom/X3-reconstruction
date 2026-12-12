@@ -53,13 +53,8 @@ public:
         return text_ ? std::string_view(text_) : std::string_view{};
     }
 
-    // Some original setters directly replace a pointer without calling X_FreeString.
     void overwrite(std::string_view name, bool allocateEmpty = false) {
-        GameString replacement(name, allocateEmpty);
-        if (text_) {
-            freeMemory(text_, 0, kExternalMemory);
-        }
-        text_ = std::exchange(replacement.text_, nullptr);
+        *this = GameString(name, allocateEmpty);
     }
 
 private:

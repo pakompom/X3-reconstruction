@@ -1,9 +1,6 @@
 #include "native_memory.hpp"
 
-#include <algorithm>
 #include <atomic>
-#include <bit>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -31,8 +28,7 @@ namespace {
 struct Manager {
     std::atomic<std::uint32_t> allocated{};
     std::atomic<std::uint32_t> calls{};
-    std::atomic<std::uint32_t> cumulative{};
-    std::array<std::atomic<std::uint32_t>, 128> classes{};
+    std::atomic<std::uint32_t> unclassified{};
     std::mutex mutex;
     std::map<void*, std::size_t> mappings;
     std::shared_ptr<std::function<void()>> handler;
@@ -98,15 +94,6 @@ void unmap(void* p, std::size_t size) {
 #else
     munmap(p, size);
 #endif
-}
-
-void record(std::size_t size, std::size_t oldSize, std::uint32_t flags) {
-    auto& m = manager();
-    auto delta = std::uint32_t(size - oldSize);
-    ++m.calls;
-    m.allocated += delta;
-    m.cumulative += std::uint32_t(size);
-    m.classes[(flags >> 24) & 127] += delta;
 }
 }
 
@@ -181,15 +168,8 @@ void* allocateMemory(std::size_t size, std::uint32_t flags) {
             return nullptr;
         }
     }
-    if (!(flags & 12)) {
-#ifndef _WIN32
-        // ORIGINAL_BUG: [port] Linux credits and zeroes the usable heap block. Windows uses the requested size.
-        // Free subtracts the requested size, so Linux can leave allocator padding in the totals.
-        if (!mapped) {
-            size = heapSize(p);
-        }
-#endif
-        record(size, 0, flags);
+    if (!(flags & kExternalMemory)) {
+        accountRepresentedAllocation(flags >> 24, std::uint32_t(size));
     }
     std::memset(p, 0, size);
     return p;
@@ -228,9 +208,7 @@ void* reallocateMemory(void* p, std::size_t size, std::size_t oldSize, std::uint
         }
 #endif
     } else {
-        if (flags & 12) {
-            // ORIGINAL_BEHAVIOR: External reallocations transfer the usable-size difference to class 15.
-            flags |= memoryClass(15);
+        if (flags & kExternalMemory) {
             oldSize = heapSize(p);
         }
         p = std::realloc(p, size);
@@ -238,7 +216,9 @@ void* reallocateMemory(void* p, std::size_t size, std::size_t oldSize, std::uint
             return nullptr;
         }
     }
-    record(size, oldSize, flags);
+    if (!(flags & kExternalMemory)) {
+        accountRepresentedAllocation(flags >> 24, std::uint32_t(size - oldSize));
+    }
     if (size > oldSize) {
         std::memset(static_cast<char*>(p) + oldSize, 0, size - oldSize);
     }
@@ -247,80 +227,52 @@ void* reallocateMemory(void* p, std::size_t size, std::size_t oldSize, std::uint
 
 // Int_FreeMem. Linux 0x08160e60 | Windows 0x004d9610
 void freeMemory(void* p, std::size_t size, std::uint32_t flags) {
-    if (!p || (!size && !(flags & 12))) {
+    if (!p) {
         return;
     }
-    auto& m = manager();
-    if (flags & kVirtualMemory) {
-        if (!(flags & kReserveMemory)) {
-            std::lock_guard lock(m.mutex);
-            auto mapping = m.mappings.find(p);
-            if (mapping == m.mappings.end()) {
-                return;
-            }
-            unmap(p, mapping->second);
-            m.mappings.erase(mapping);
+    if (!(flags & kVirtualMemory)) {
+        std::free(p);
+    } else if (flags & kReserveMemory) {
 #ifdef _WIN32
-            // ORIGINAL_BUG: [port] Windows MEM_RELEASE skips both counter updates.
-            // Linux falls through to accounting.
-            return;
-#endif
-        }
-#ifdef _WIN32
-        else
-            VirtualFree(p, size, MEM_DECOMMIT);
-#else
-        // ORIGINAL_BUG: [port] Linux subtracts the whole reservation after already
-        // subtracting discarded track and mesh extents. Its class total can go negative.
-        // Windows skips the final update.
+        VirtualFree(p, size, MEM_DECOMMIT);
 #endif
     } else {
-        std::free(p);
+        // The mapping spans the full reservation even after all committed bytes were released.
+        auto& m = manager();
+        std::lock_guard lock(m.mutex);
+        auto mapping = m.mappings.find(p);
+        if (mapping == m.mappings.end()) {
+            return;
+        }
+        unmap(p, mapping->second);
+        m.mappings.erase(mapping);
     }
-    m.allocated -= std::uint32_t(size);
-    m.classes[(flags >> 24) & 127] -= std::uint32_t(size);
+    if (!(flags & kExternalMemory)) {
+        accountRepresentedRelease(flags >> 24, std::uint32_t(size));
+    }
 }
 
 void accountRepresentedAllocation(unsigned cls, std::uint32_t bytes, std::uint32_t blocks) {
     auto& m = manager();
     m.calls += blocks;
-    m.cumulative += bytes;
     m.allocated += bytes;
-    m.classes[cls & 127] += bytes;
-}
-
-void accountRepresentedReallocation(unsigned cls, std::uint32_t bytes, std::uint32_t oldBytes) {
-    record(bytes, oldBytes, memoryClass(cls));
+    if (cls == 0) {
+        m.unclassified += bytes;
+    }
 }
 
 void accountRepresentedRelease(unsigned cls, std::uint32_t bytes) {
     auto& m = manager();
     m.allocated -= bytes;
-    m.classes[cls & 127] -= bytes;
+    if (cls == 0) {
+        m.unclassified -= bytes;
+    }
 }
 
-// S_GetAllocatedBytes, S_GetAllocationCount, S_GetCumulativeAllocatedBytes, S_GetUnclassifiedAllocatedBytes.
+// S_GetAllocatedBytes, S_GetAllocationCount, S_GetUnclassifiedAllocatedBytes.
 // Linux 0x081610a0 through 0x081610d0 | Windows in SE_DispatchNativeCommand 0x004c89e0
 MemoryUsage memoryUsage() {
     auto& m = manager();
-    MemoryUsage usage{m.allocated, m.calls, m.cumulative, {}};
-    for (unsigned i = 0; i < usage.classes.size(); ++i) {
-        usage.classes[i] = m.classes[i];
-    }
-    return usage;
-}
-
-// S_FormatMemoryUsage. Linux 0x081610e0 | Windows eliminated
-std::string formatMemoryUsage(std::string previous) {
-    auto c = memoryUsage().classes;
-    auto kb = [&](unsigned i) { return std::bit_cast<std::int32_t>(c[i]) / 1000; };
-    char text[256];
-    std::snprintf(text, sizeof(text), "M G:%dK ST:%dK B3D:%dK/%dK/%dK/%dK S3D:%dK/%dK/%dK SFX:%dK/%dK XML:%d",
-                  kb(0), kb(1), kb(2), kb(3), kb(4), kb(5), kb(6), kb(7), kb(8), kb(9), kb(10),
-                  std::bit_cast<std::int32_t>(c[11]));
-    // ORIGINAL_DEVIATION: [dead] The unused Linux retail formatter bounds strncat by the source length,
-    // which can overrun the destination. Keep the append count using a dynamic string.
-    previous.append(text, std::min(std::strlen(text), 255 - std::strlen(text)));
-    return previous;
+    return {m.allocated, m.calls, m.unclassified};
 }
 } // namespace x3::system

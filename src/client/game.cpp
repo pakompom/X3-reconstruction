@@ -48,7 +48,7 @@ Game::Game(GameData& gameData, system::SystemState& systemSettings, video::Displ
     clock.timeChanged = [this] { syncGameTime(); };
     diagnostics.memoryTotals = [] {
         auto usage = system::memoryUsage();
-        return story::EngineMemoryTotals{usage.allocated, usage.classes[0]};
+        return story::EngineMemoryTotals{usage.allocated, usage.unclassified};
     };
     diagnostics.averageFrameRate = [this] { return clock.averageFps; };
 

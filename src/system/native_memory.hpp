@@ -1,12 +1,10 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <new>
-#include <string>
 #include <vector>
 
 namespace x3::system {
@@ -22,8 +20,7 @@ constexpr std::uint32_t kExternalMemory = 4;
 struct MemoryUsage {
     std::uint32_t allocated{};
     std::uint32_t calls{};
-    std::uint32_t cumulative{};
-    std::array<std::uint32_t, 128> classes{};
+    std::uint32_t unclassified{};
 };
 
 void setMemoryPressureHandler(std::function<void()> handler);
@@ -35,9 +32,7 @@ void freeMemory(void* pointer, std::size_t size, std::uint32_t flags);
 // allocation once when the owner creates/releases the representation.
 void accountRepresentedAllocation(unsigned cls, std::uint32_t bytes, std::uint32_t blocks = 1);
 void accountRepresentedRelease(unsigned cls, std::uint32_t bytes);
-void accountRepresentedReallocation(unsigned cls, std::uint32_t bytes, std::uint32_t oldBytes);
 MemoryUsage memoryUsage();
-std::string formatMemoryUsage(std::string previous = {});
 
 template <class T, unsigned Class> struct NativeAllocator {
     using value_type = T;

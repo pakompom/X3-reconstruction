@@ -7,7 +7,7 @@ namespace x3::engine3d {
 // B3DB_Shutdown. Linux 0x08067f80 | Windows 0x0048ae70
 LoadRegion::~LoadRegion() {
     if (data_) {
-        system::freeMemory(data_, limit_, flags_);
+        system::freeMemory(data_, committed_, flags_);
     }
 }
 
