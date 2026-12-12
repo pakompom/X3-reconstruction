@@ -10,9 +10,6 @@ struct EngineMemoryTotals {
     std::uint32_t unclassified;
 };
 
-void saveProfileData(const Program& program, std::span<const std::uint32_t> hits,
-                     const std::filesystem::path& userDirectory);
-
 class Diagnostics {
 public:
     std::uint32_t debugMask = 0;

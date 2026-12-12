@@ -4,7 +4,6 @@
 #include "story/native/native_commands.hpp"
 #include "system/settings_flags.hpp"
 
-#include <algorithm>
 #include <bit>
 #include <cstdio>
 #include <fstream>
@@ -249,82 +248,6 @@ void Diagnostics::trace(const vfs::AssetStore& assets, std::uint32_t time, std::
     (void)mask;
     (void)message;
 #endif
-}
-
-// SB_SaveProfileData. Linux 0x080a0110 | Windows retail image omits this diagnostic.
-// StoryVM_Init leaves the per-bytecode-address hit buffer null in the shipped game.
-void saveProfileData(const Program& p, std::span<const std::uint32_t> hits,
-                     const std::filesystem::path& userDirectory) {
-    if (p.code.empty() || hits.empty()) {
-        return;
-    }
-    if (hits.size() != p.code.size()) {
-        throw StoryFormatError("Story profile size differs from loaded code");
-    }
-    const auto end = static_cast<ProgramCounter>(hits.size());
-    std::vector<std::uint32_t> prefix(hits.size() + 1);
-    std::ofstream raw(userDirectory / "profile.dat", std::ios::binary);
-    for (std::size_t i = 0; i < hits.size(); ++i) {
-        const auto hit = hits[i];
-        const std::array<char, 4> bytes{char(hit), char(hit >> 8), char(hit >> 16), char(hit >> 24)};
-        if (raw) {
-            raw.write(bytes.data(), bytes.size());
-        }
-        prefix[i + 1] = prefix[i] + hit;
-    }
-    // ORIGINAL_BEHAVIOR: The accumulators wrap at 32 bits and the reports print them as signed.
-    const double total = prefix.back() ? std::bit_cast<Int>(prefix.back()) : 1;
-    auto instructions = [&](ProgramCounter from, ProgramCounter to) -> double {
-        return from < to ? std::bit_cast<Int>(prefix[to] - prefix[from]) : 0;
-    };
-    if (std::ifstream definitions{userDirectory / "profile-addrrange.def"}) {
-        if (std::ofstream ranges{userDirectory / "profile-addrrange.dat"}) {
-            ranges << print("Start address;End address;# instructions;%% of %g total\n", total);
-            definitions >> std::hex;
-            ProgramCounter first;
-            ProgramCounter last;
-            for (unsigned n = 0;
-                 n < 1000 && (definitions >> first) && definitions.get() == ',' && (definitions >> last);
-                 ++n) {
-                last = std::min(end, last);
-                const auto count = instructions(first, last);
-                ranges << print("0x%06x;0x%06x;%g;%.4g\n", first, last, count, count / total * 100.0);
-            }
-        }
-    }
-    std::ofstream functions(userDirectory / "profile-functions.dat");
-    if (!functions) {
-        return;
-    }
-    functions << print(
-        "Start address;End address;Class;Function;# instructions;%% of %g total;# calls;# insts/call avg\n",
-        total);
-    std::vector<ProgramCounter> entries{end};
-    for (const auto& type : p.classes) {
-        for (const auto& method : type.ownMethods) {
-            if (method.entry < end) {
-                entries.push_back(method.entry);
-            }
-        }
-    }
-    std::sort(entries.begin(), entries.end());
-    for (const auto& type : p.classes) {
-        for (const auto& method : type.ownMethods) {
-            if (method.entry >= end) {
-                continue;
-            }
-            const auto next = *std::upper_bound(entries.begin(), entries.end(), method.entry);
-            const auto count = instructions(method.entry, next);
-            if (!count) {
-                continue;
-            }
-            const double calls = std::bit_cast<Int>(hits[method.entry]);
-            const auto name = p.stringAt(method.name);
-            functions << print("0x%06x;0x%06x;%d;%.*s;%g;%.4g;%g;%.0f\n", method.entry, next, type.id,
-                               int(name.size()), name.data(), count, count / total * 100.0, calls,
-                               count / (calls ? calls : 1.0));
-        }
-    }
 }
 
 // SE_DispatchNativeCommand. Linux 0x080b5960 | Windows 0x004c89e0
