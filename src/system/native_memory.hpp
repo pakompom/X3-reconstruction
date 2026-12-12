@@ -19,10 +19,6 @@ constexpr std::uint32_t kVirtualMemory = 1;
 constexpr std::uint32_t kReserveMemory = 2;
 constexpr std::uint32_t kExternalMemory = 4;
 
-class GameClock;
-std::int16_t measureMemoryFillSpeed(GameClock& clock);
-bool hasStartupMemory(int language);
-
 struct MemoryUsage {
     std::uint32_t allocated{};
     std::uint32_t calls{};

@@ -79,9 +79,6 @@ int CL_RunGameWithExceptionHandler(int argc, char** argv) {
         // X_InitGeneral seeds the process-wide generator after scanning arguments. Linux 0x080cb1a0 | Windows 0x0050ab74
         const auto randomSeed = static_cast<std::uint32_t>(std::time(nullptr));
         client::CL_ParseGameArguments(args, options, settings);
-        if (!system::hasStartupMemory(settings.language)) {
-            return 0;
-        }
         steam::GameStats steam;
         if (!steam.Steam_Init()) {
             return 0;
@@ -133,9 +130,7 @@ int CL_RunGameWithExceptionHandler(int argc, char** argv) {
 #ifdef X3_D3D9
         video::S_ApplyDefault3DSettings(settings, adapters);
 #endif
-        if (!settings.S_SetHardwareRequirements()) {
-            client::P_Leave(5);
-        }
+        settings.S_SetHardwareRequirements();
 #ifdef X3_D3D9
         auto display = video::allocateDisplay(settings, adapters);
 #else

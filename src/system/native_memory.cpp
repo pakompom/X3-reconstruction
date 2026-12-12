@@ -1,8 +1,5 @@
 #include "native_memory.hpp"
 
-#include "game/profile.hpp"
-#include "game_clock.hpp"
-
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -111,47 +108,6 @@ void record(std::size_t size, std::size_t oldSize, std::uint32_t flags) {
     m.cumulative += std::uint32_t(size);
     m.classes[(flags >> 24) & 127] += delta;
 }
-}
-
-// X_MeasureMemoryFillSpeed. Linux 0x080cbe80 | Windows 0x0050b800
-std::int16_t measureMemoryFillSpeed(GameClock& clock) {
-    auto* p = allocateMemory(1040, 0);
-    if (!p) {
-        return 0;
-    }
-    clock.S_AdvanceGameFrameTimer();
-    for (int i = 0; i < 1024; ++i) {
-        std::memset(p, i, 1024);
-        std::atomic_signal_fence(std::memory_order_seq_cst);
-    }
-    auto elapsed = clock.S_AdvanceGameFrameTimer();
-    freeMemory(p, 1040, 0);
-    return std::int16_t(elapsed ? 5000 / elapsed : 100);
-}
-
-// CL_GameMain's pre-Steam virtual-memory check. Linux omitted | Windows 0x00476c60
-bool hasStartupMemory(int language) {
-#ifdef _WIN32
-    MEMORYSTATUSEX status{};
-    status.dwLength = sizeof(status);
-    if (!GlobalMemoryStatusEx(&status)) {
-        return true;
-    }
-    constexpr unsigned kLimit = 256u << 20;
-    if (status.ullAvailPhys < kLimit && status.ullAvailPageFile < kLimit &&
-        status.ullAvailPhys + status.ullAvailPageFile < kLimit) {
-        const char* message =
-            language == 49
-                ? "Ihr Computer hat nicht ausreichend virtuellen Speicherplatz auf Ihrer Festplatte. Bitte stellen Sie sicher, dass etwa 300MB auf Ihrer Festplatte frei sind."
-                : "Your machine is low on virtual memory. Please free about 300MB space on your harddrive and start X again!";
-        MessageBoxA(nullptr, message, gameProfile().name,
-                    MB_ICONWARNING | MB_TASKMODAL | MB_SETFOREGROUND | MB_TOPMOST);
-        return false;
-    }
-#else
-    (void)language;
-#endif
-    return true;
 }
 
 // S_SetMemoryPressureHandler. Linux 0x08161060 | Windows inline in CL_GameMain 0x00476c60

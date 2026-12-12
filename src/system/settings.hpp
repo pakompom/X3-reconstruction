@@ -36,7 +36,6 @@ struct SystemState : audio::MixerVolumes {
     std::string osDescription;
     std::string graphicsApi;
     std::string graphicsCard;
-    float cpuSpeed{};
     float modelLodScale{1.f};
     std::string versionText;
     std::string shaderProfile;
@@ -45,7 +44,6 @@ struct SystemState : audio::MixerVolumes {
     int renderVertexSize{};
     unsigned usableRamMB{1024};
     int cachePressure{};
-    std::int16_t memoryFillSpeed{};
 
     int interfaceScale{1};
     int viewDistance{};
@@ -106,7 +104,7 @@ struct SystemState : audio::MixerVolumes {
     void S_ResetVideoDefaultsFromHardware();
     void S_InitVideoFlagPresets(std::uint32_t surfaceFlags, std::uint32_t activeVideoFlags);
     void S_InitDefaultPlatformSettings();
-    bool S_SetHardwareRequirements();
+    void S_SetHardwareRequirements();
     void S_ResetVideoDefaults(int desktopWidth = 1024, int desktopHeight = 768, int videoMemoryMB = 0);
     bool S_LoadRegistrySettings(const std::filesystem::path& directory);
     bool S_SaveRegistrySettings(const std::filesystem::path& directory);

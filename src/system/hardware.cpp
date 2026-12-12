@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <dxdiag.h>
-#include <regex>
 
 namespace x3::system {
 namespace {
@@ -112,20 +111,25 @@ void SystemState::S_ResetVideoDefaultsFromHardware() {
     S_ResetVideoDefaults(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), memory);
 }
 
-// Physical memory, CPU clock, CPU description, DirectX and OS queries. Windows 0x004d5120,
-// 0x004d5260, 0x004d5440, 0x004d5560, 0x004d5680. Display description and driver 0x004d4e80, 0x004d4fd0.
-bool SystemState::S_SetHardwareRequirements() {
+// Physical memory, CPU description, DirectX and OS queries. Windows 0x004d5120,
+// 0x004d5440, 0x004d5560, 0x004d5680. Display description and driver 0x004d4e80, 0x004d4fd0.
+void SystemState::S_SetHardwareRequirements() {
     DxDiag dx;
-    if (!dx.root.value) {
-        return false;
-    }
     auto system = child(dx.root.value, L"DxDiag_SystemInfo");
-    usableRamMB = unsigned(decimalProperty(system.value, L"szPhysicalMemoryEnglish"));
+    const int ram = decimalProperty(system.value, L"szPhysicalMemoryEnglish");
+    if (ram > 0) {
+        usableRamMB = static_cast<unsigned>(ram);
+    } else {
+        MEMORYSTATUSEX status{};
+        status.dwLength = sizeof(status);
+        if (GlobalMemoryStatusEx(&status)) {
+            usableRamMB = static_cast<unsigned>(status.ullTotalPhys >> 20);
+        }
+    }
+    if (!dx.root.value) {
+        return;
+    }
     cpuName = property(system.value, L"szProcessorEnglish");
-    std::smatch speed;
-    static const std::regex clock(R"(([0-9]+\.*[0-9]+)[ ]*[GgMm][Hh][Zz])");
-    // ORIGINAL_BUG: The captured clock value has no unit conversion between GHz and MHz.
-    cpuSpeed = std::regex_search(cpuName, speed, clock) ? float(std::atof(speed[1].str().c_str())) : -1.f;
     osDescription = property(system.value, L"szOSExLongEnglish");
     graphicsApi = property(system.value, L"szDirectXVersionLongEnglish");
     auto displays = child(dx.root.value, L"DxDiag_DisplayDevices");
@@ -133,7 +137,6 @@ bool SystemState::S_SetHardwareRequirements() {
     memoryMB = decimalProperty(display.value, L"szDisplayMemoryLocalized");
     graphicsCard = property(display.value, L"szDescription") + " [" + std::to_string(memoryMB) +
                    " MB]    Driver: " + property(display.value, L"szDriverVersion");
-    return true;
 }
 } // namespace x3::system
 
@@ -145,13 +148,11 @@ void SystemState::S_ResetVideoDefaultsFromHardware() {
 
 // S_SetHardwareRequirements, S_ApplyDefault3DSettings, S_SetDefault3DSettings.
 // Linux 0x0815fca0, 0x08199870, 0x08199720
-bool SystemState::S_SetHardwareRequirements() {
+void SystemState::S_SetHardwareRequirements() {
     // ORIGINAL_BEHAVIOR: [port] Linux uses fixed hardware figures and render flags. Windows queries the hardware.
-    cpuSpeed = 2000.f;
     usableRamMB = 1024;
     memoryMB = 128;
     renderFlags |= 0x10280000;
-    return true;
 }
 } // namespace x3::system
 #endif

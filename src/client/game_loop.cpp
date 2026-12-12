@@ -140,7 +140,9 @@ void Game::CL_InitGame(const LaunchOptions& options) {
     if (openAudio) {
         openAudio();
     }
-    settings.memoryFillSpeed = system::measureMemoryFillSpeed(clock);
+    // Keep the two clock updates that surrounded the original memory-fill benchmark.
+    clock.S_AdvanceGameFrameTimer();
+    clock.S_AdvanceGameFrameTimer();
     if (!sound.SFX_Init()) {
         P_Leave(20);
     }
