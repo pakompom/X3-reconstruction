@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <iterator>
 #include <limits>
 #include <new>
 #include <optional>
@@ -42,28 +41,20 @@ std::optional<Word> literalId(std::string_view name) {
 // Both catalogs hold an extra thousand records, and grow when the dynamic
 // count reaches a multiple of a thousand (including the exactly-full case).
 template <class Entries>
-void reserveRecords(Entries& entries, std::size_t base, std::size_t dynamic) {
+std::size_t recordCapacity(const Entries& entries, std::size_t base, std::size_t dynamic) {
     constexpr auto kStride = std::is_same_v<typename Entries::value_type, BodyDefinition> ? 28u : 8u;
     const auto capacity = base + (dynamic / 1000 + 1) * 1000;
     if (capacity > UINT32_MAX / kStride || capacity > entries.max_size()) {
         throw std::bad_alloc();
     }
-    if (capacity > entries.capacity()) {
-        entries.reserve(capacity);
-    } else if (capacity < entries.capacity()) {
-        Entries smaller;
-        smaller.reserve(capacity);
-        smaller.insert(smaller.end(), std::make_move_iterator(entries.begin()),
-                       std::make_move_iterator(entries.end()));
-        entries.swap(smaller);
-    }
+    return capacity;
 }
 
 template <class Entries> void ensureBaseRecords(Entries& entries, std::size_t base) {
     if (!entries.empty()) {
         return;
     }
-    reserveRecords(entries, base, 0);
+    entries.reserve(recordCapacity(entries, base, 0));
     entries.resize(base);
 }
 
@@ -82,7 +73,7 @@ template <class Entries> Word intern(Entries& entries, std::size_t base, auto& i
     if (auto it = index.byName.find(system::lowercaseAscii(name)); it != index.byName.end()) {
         return it->second;
     }
-    reserveRecords(entries, base, entries.size() - base + 1);
+    entries.reserve(recordCapacity(entries, base, entries.size() - base + 1));
     Entry entry;
     entry.filename = CatalogFilename(name);
     entries.push_back(std::move(entry));
@@ -119,8 +110,8 @@ ResourceCatalog::ResourceCatalog(Initialization init) {
 void ResourceCatalog::resetDefinitions() {
     bodyNames_ = {};
     cutNames_ = {};
-    bodies_.clear();
-    cuts_.clear();
+    bodies_ = decltype(bodies_){};
+    cuts_ = decltype(cuts_){};
     ensureBaseRecords(bodies_, kBaseBodies);
     ensureBaseRecords(cuts_, kBaseCuts);
 }
@@ -340,59 +331,64 @@ bool ResourceCatalog::readBodyDummies(types::EgoReader* file) {
     return !file->failed();
 }
 
-// Linux 0x08063ed0 | Windows 0x00486960
-void ResourceCatalog::resetDynamicBodies() {
-    if (resetCachedStarfield) {
-        resetCachedStarfield();
-    }
-    bodyNames_ = {};
-    bodies_.resize(kBaseBodies);
-    reserveRecords(bodies_, kBaseBodies, 0);
-}
-
-// Linux 0x08063fb0 | Windows 0x00486ac0
-void ResourceCatalog::resetDynamicCuts() {
-    cutNames_ = {};
-    cuts_.resize(kBaseCuts);
-    reserveRecords(cuts_, kBaseCuts, 0);
-}
-
 // Linux 0x08065150 | Windows 0x00487c50
-bool ResourceCatalog::readDynamic(save::Reader& in) {
-    auto readRecords = [&](auto& entries, Word base) {
-        const Word count = static_cast<Word>(in.u32());
-        if (count <= 0) {
-            return count == 0 && in.good();
-        }
-        // A streamed save may end immediately after the count. Allocate host-sized
-        // catalogue records only once the corresponding names have been read.
-        std::vector<CatalogFilename> names;
-        if (static_cast<std::size_t>(count) > entries.max_size() - base) {
+bool ResourceCatalog::readDynamic(save::Reader& in, const std::function<bool()>& validate) {
+    // A replay can fail to open while a live scene still uses the current catalog.
+    // Read through the first frame header before replacing either set of names.
+    using Names = std::vector<CatalogFilename>;
+    Names bodies, cuts;
+    auto read = [&](Names& names, std::size_t maximum) {
+        const auto count = in.u32();
+        if (count > INT32_MAX || count > maximum) {
             return false;
         }
-        try {
-            for (Word i = 0; i < count; ++i) {
-                auto name = readName(in);
-                if (!in.good()) {
-                    return false;
-                }
-                names.emplace_back(name);
+        for (std::uint32_t i = 0; i < count && in.good(); ++i) {
+            auto name = readName(in);
+            const auto& stored = names.emplace_back(name);
+            if (!name.empty() && !stored.hasValue()) {
+                return false;
             }
-            reserveRecords(entries, base, names.size());
-            for (auto& name : names) {
-                entries.emplace_back().filename = std::move(name);
-            }
-        } catch (const std::bad_alloc&) {
-            return false;
         }
-        return true;
+        return in.good();
     };
-    resetDynamicBodies();
-    if (!readRecords(bodies_, kBaseBodies)) {
-        return false;
-    }
-    resetDynamicCuts();
-    if (!readRecords(cuts_, kBaseCuts)) {
+    // Secure space for both lists before discarding live names. Reuse equal-sized catalogs.
+    auto prepare = []<class Entries>(const Entries& entries, Word base, const Names& names) {
+        Entries replacement;
+        const auto capacity = recordCapacity(entries, base, names.size());
+        if (entries.capacity() != capacity) {
+            replacement.reserve(capacity);
+        }
+        return replacement;
+    };
+    auto install = [](auto& entries, auto& replacement, Word base, Names& names) {
+        if (replacement.capacity()) {
+            replacement.resize(base);
+            if (!entries.empty()) {
+                std::move(entries.begin(), entries.begin() + base, replacement.begin());
+            }
+            entries.swap(replacement);
+        } else {
+            entries.resize(base);
+        }
+        for (auto& name : names) {
+            entries.emplace_back().filename = std::move(name);
+        }
+    };
+    try {
+        if (!read(bodies, bodies_.max_size() - kBaseBodies) || !read(cuts, cuts_.max_size() - kBaseCuts) ||
+            (validate && !validate())) {
+            return false;
+        }
+        auto newBodies = prepare(bodies_, kBaseBodies, bodies);
+        auto newCuts = prepare(cuts_, kBaseCuts, cuts);
+        if (resetCachedStarfield) {
+            resetCachedStarfield();
+        }
+        bodyNames_ = {};
+        cutNames_ = {};
+        install(bodies_, newBodies, kBaseBodies, bodies);
+        install(cuts_, newCuts, kBaseCuts, cuts);
+    } catch (const std::bad_alloc&) {
         return false;
     }
     if (reloadLensflaresAndDummies) {

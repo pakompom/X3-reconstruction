@@ -98,37 +98,27 @@ bool Recorder::B3D_ReplayRecording(std::string_view name, int priority, int xmin
         state.close();
         return false;
     }
+    auto& in = state.in.emplace(state.file->reader());
+    Word firstTime{};
+    auto firstFrame = [&] {
+        if (!in.cookie("RFRA")) {
+            return false;
+        }
+        firstTime = static_cast<Word>(in.u32());
+        return in.good();
+    };
+    if (!in.cookie("RECO") || in.bytes(8).size() != 8 || !in.cookie("RNAM") ||
+        !state.data.models.readDynamic(in, firstFrame)) {
+        state.close();
+        return false;
+    }
     state.priority = priority;
     state.viewport = {ymin, ymax, xmin, xmax};
     state.data.graph.flags |= SceneGraphFlag::Replay;
-    auto& in = state.in.emplace(state.file->reader());
-    // ORIGINAL_BUG: A wrong RECO or RNAM closes the file but leaves the replay flag set until B3D_ExitReplay.
-    auto rejectHeader = [&] {
-        state.in.reset();
-        state.file.reset();
-        return false;
-    };
-    if (!in.cookie("RECO")) {
-        return rejectHeader();
-    }
-    in.u32();
-    in.u32();
-    if (!in.cookie("RNAM")) {
-        return rejectHeader();
-    }
-    // ORIGINAL_BUG: A failed catalog load leaves the replay file open and the replay flag set.
-    if (!state.data.models.readDynamic(in)) {
-        return false;
-    }
-    if (!in.cookie("RFRA")) {
-        B3D_ExitReplay();
-        return false;
-    }
-    // ORIGINAL_BEHAVIOR: RFRA stores real time. Replay anchors the first frame to
-    // game time and applies the same offset to subsequent frame timestamps.
-    state.timeOffset = sub(state.gameTime, static_cast<Word>(in.u32()));
+    // RFRA stores real time. Anchor the first frame and all later offsets to game time.
+    state.timeOffset = sub(state.gameTime, firstTime);
     state.nextFrame = state.gameTime;
-    return in.good();
+    return true;
 }
 
 // B3D_ExitReplay. Linux 0x0806d430 | Windows 0x0048f7a0

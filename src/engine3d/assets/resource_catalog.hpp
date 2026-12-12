@@ -74,9 +74,7 @@ public:
         return cuts_.empty() ? 0 : static_cast<Word>(cuts_.size()) - kBaseCuts;
     }
 
-    void resetDynamicBodies();
-    void resetDynamicCuts();
-    bool readDynamic(save::Reader& in);
+    bool readDynamic(save::Reader& in, const std::function<bool()>& validate = {});
     bool writeDynamic(save::Writer& out) const;
 
     // External S3D and B3DB work performed at these points by the original loader.
