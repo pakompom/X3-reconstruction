@@ -4,9 +4,7 @@
 #include "story/runtime.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cstdio>
-#include <cstring>
 #include <stdexcept>
 #include <utility>
 
@@ -27,6 +25,10 @@ std::size_t ownerCount() {
 
 bool inside(SectorCoord s) {
     return s.x >= 0 && s.x < GalaxyRoutes::kWidth && s.y >= 0 && s.y < GalaxyRoutes::kHeight;
+}
+
+bool validGate(int slot) {
+    return slot >= 0 && slot < GalaxyRoutes::kGateCount;
 }
 
 Position scaled(Position p) {
@@ -94,27 +96,11 @@ GalaxyRoutes::CacheEntry& GalaxyRoutes::entry(SectorCoord from, SectorCoord to) 
 
 // Linux 0x081500f0 | Windows 0x004181e0 (native group registration is performed by the host)
 GalaxyRoutes::GalaxyRoutes(Diagnostic diagnostic)
-    : report_(std::move(diagnostic)), sectors_(kSectorCount), routes_(kSectorCount * kSectorCount) {
-    static_assert(sizeof(Gate) == 32 && offsetof(Gate, scaledPosition) == 16);
-    static_assert(offsetof(Sector, travelDistance) == 208 && sizeof(CacheEntry) == 4);
-    static_assert(std::endian::native == std::endian::little);
-    static_assert(sizeof(Sector) == 224);
-    clear();
-}
+    : report_(std::move(diagnostic)), sectors_(kSectorCount), routes_(kSectorCount * kSectorCount) {}
 
 // Linux 0x08150160 | Windows 0x00418260
 void GalaxyRoutes::clear() {
-    for (Sector& sector : sectors_) {
-        for (Gate& g : sector.gates) {
-            g.destinationY = -1;
-            g.destinationX = -1;
-            g.destinationGate = -1;
-            g.scaledPosition = {};
-            g.fourthComponent = 0;
-        }
-        sector.minimumGateDistance = kUnknown;
-        sector.owner = 0;
-    }
+    std::fill(sectors_.begin(), sectors_.end(), Sector{});
     invalidateRoutes();
 }
 
@@ -140,34 +126,11 @@ const Gate& GalaxyRoutes::gate(SectorCoord s, int slot) const {
     return sectors_[index(s)].gates.at(slot);
 }
 
-// ORIGINAL_BUG: Retail accepts gate 6 in a six-element array, writing over the sector owner
-// and route-search state. GS_AddGate writes four destination bytes and 12 position bytes.
-// The Windows sector has space for the entire aliased slot, including its padding.
-Gate GalaxyRoutes::readGateSlot(SectorCoord s, int slot) const {
-    if (slot != kGateCount) {
-        return gate(s, slot);
-    }
-    Gate value;
-    const auto bytes = std::as_bytes(std::span{sectors_});
-    auto tail = bytes.subspan(index(s) * sizeof(Sector) + kGateCount * sizeof(Gate));
-    std::memcpy(&value, tail.data(), sizeof(Gate));
-    return value;
-}
-
-void GalaxyRoutes::writeGateSlot(SectorCoord s, int slot, const Gate& value) {
-    if (slot != kGateCount) {
-        gate(s, slot) = value;
-        return;
-    }
-    auto bytes = std::as_writable_bytes(std::span{sectors_});
-    auto tail = bytes.subspan(index(s) * sizeof(Sector) + kGateCount * sizeof(Gate));
-    std::memcpy(tail.data(), &value, sizeof(Gate));
-}
-
 // Linux 0x081505c0 | Windows 0x00418700
 void GalaxyRoutes::addGate(SectorCoord from, unsigned departure, SectorCoord to, unsigned arrival,
                            Position world) {
-    if (departure > kGateCount || arrival > kGateCount) {
+    // ORIGINAL_DEVIATION: Retail accepts slot 6, so adding or removing it overwrites the sector owner.
+    if (departure >= kGateCount || arrival >= kGateCount) {
 #ifndef _WIN32
         if (report_) {
             char text[160];
@@ -182,7 +145,7 @@ void GalaxyRoutes::addGate(SectorCoord from, unsigned departure, SectorCoord to,
     if (!inside(from)) {
         return;
     }
-    auto g = readGateSlot(from, departure);
+    auto& g = gate(from, departure);
 #ifndef _WIN32
     if (report_ && g.destinationGate != -1) {
         char text[128];
@@ -195,14 +158,13 @@ void GalaxyRoutes::addGate(SectorCoord from, unsigned departure, SectorCoord to,
     g.destinationY = static_cast<std::int8_t>(to.y);
     g.destinationGate = static_cast<std::int16_t>(arrival);
     g.scaledPosition = scaled(world);
-    writeGateSlot(from, departure, g);
     recomputeMinGateDistance(from);
     invalidateRoutes();
 }
 
 // Linux 0x08150730 | Windows 0x004187d0
 void GalaxyRoutes::removeGate(SectorCoord s, unsigned slot) {
-    if (slot > kGateCount) {
+    if (slot >= kGateCount) {
 #ifndef _WIN32
         if (report_) {
             char text[128];
@@ -216,13 +178,7 @@ void GalaxyRoutes::removeGate(SectorCoord s, unsigned slot) {
     if (!inside(s)) {
         return;
     }
-    auto g = readGateSlot(s, slot);
-    g.destinationY = -1;
-    g.destinationX = -1;
-    g.destinationGate = -1;
-    g.scaledPosition = {};
-    g.fourthComponent = 0;
-    writeGateSlot(s, slot, g);
+    gate(s, slot) = {};
     recomputeMinGateDistance(s);
     invalidateRoutes();
 }
@@ -232,11 +188,11 @@ void GalaxyRoutes::recomputeMinGateDistance(SectorCoord s) {
     Sector& sector = sectors_[index(s)];
     auto best = kUnknown;
     for (int a = 1; a < kGateCount; ++a) {
-        if (sector.gates[a].destinationGate < 0) {
+        if (!validGate(sector.gates[a].destinationGate)) {
             continue;
         }
         for (int b = 0; b < a; ++b) {
-            if (sector.gates[b].destinationGate < 0) {
+            if (!validGate(sector.gates[b].destinationGate)) {
                 continue;
             }
             auto distance = separation(sector.gates[a].scaledPosition, sector.gates[b].scaledPosition);
@@ -248,13 +204,13 @@ void GalaxyRoutes::recomputeMinGateDistance(SectorCoord s) {
 
 // Linux 0x081508a0 | Windows inlined in ID_BuildGalaxyMap 0x0041fa30
 bool GalaxyRoutes::getGateDestination(SectorCoord s, int slot, SectorCoord& destination, int& arrival) const {
-    if (slot < 0 || slot >= kGateCount || !inside(s)) {
+    if (!validGate(slot) || !inside(s)) {
         return false;
     }
     const auto& g = gate(s, slot);
     destination = {g.destinationX, g.destinationY};
     arrival = g.destinationGate;
-    return arrival >= 0;
+    return validGate(arrival);
 }
 
 // Linux 0x08150900 | Windows 0x00418900
@@ -284,20 +240,19 @@ int GalaxyRoutes::nextGate(SectorCoord from, SectorCoord to) {
             for (int slot = 0; slot < kGateCount; ++slot) {
                 const auto& g = gate(head, slot);
                 SectorCoord other{g.destinationX, g.destinationY};
-                if (slot == current.towardsTarget || g.destinationGate < 0 ||
-                    g.destinationGate > kGateCount || !inside(other) || other == head || other == to) {
+                if (slot == current.towardsTarget || !validGate(g.destinationGate) || !inside(other) ||
+                    other == head || other == to) {
                     continue;
                 }
-                auto origin = current.towardsTarget < 0
-                                  ? Position{}
-                                  : readGateSlot(head, current.towardsTarget).scaledPosition;
+                auto origin =
+                    current.towardsTarget < 0 ? Position{} : gate(head, current.towardsTarget).scaledPosition;
                 auto distance =
                     static_cast<std::uint16_t>(current.distance + separation(g.scaledPosition, origin));
                 auto& neighbor = visited[index(other)];
                 bool firstVisit = neighbor.distance == kInfiniteDistance;
                 if (!firstVisit) {
-                    auto oldLeg = separation(readGateSlot(other, neighbor.towardsTarget).scaledPosition);
-                    auto newLeg = separation(readGateSlot(other, g.destinationGate).scaledPosition);
+                    auto oldLeg = separation(gate(other, neighbor.towardsTarget).scaledPosition);
+                    auto newLeg = separation(gate(other, g.destinationGate).scaledPosition);
                     if (distance + std::int64_t(newLeg) >= neighbor.distance + std::int64_t(oldLeg)) {
                         continue;
                     }
@@ -342,11 +297,6 @@ int GalaxyRoutes::nextGate(SectorCoord from, SectorCoord to) {
     return result.gateAndHops ? result.gateAndHops >> 12 : -1;
 }
 
-// Linux 0x08150ee0 | Windows standalone counterpart unlocated
-int GalaxyRoutes::cachedDistance(SectorCoord from, SectorCoord to) {
-    return nextGate(from, to) == -2 ? -2 : entry(from, to).distance;
-}
-
 // Linux 0x08150f70 | Windows 0x00418d90
 int GalaxyRoutes::cachedLength(SectorCoord from, SectorCoord to) {
     return nextGate(from, to) == -2 ? -2 : entry(from, to).gateAndHops & 0x0fff;
@@ -374,7 +324,7 @@ Route GalaxyRoutes::weightedRoute(SectorCoord from, SectorCoord to, Position sta
         minWeight = std::min(minWeight, w);
     }
     for (const auto& g : sectors_[index(to)].gates) {
-        if (g.destinationGate >= 0) {
+        if (validGate(g.destinationGate)) {
             closest = std::min(closest, static_cast<std::uint32_t>(separation(end, g.scaledPosition)));
         }
     }
@@ -409,8 +359,11 @@ Route GalaxyRoutes::weightedRoute(SectorCoord from, SectorCoord to, Position sta
             for (int hops = 1; hops <= kSectorCount; ++hops) {
                 const auto& path = visits[index(step)];
                 if (path.previous == from) {
-                    return {readGateSlot(step, path.entryGate).destinationGate,
-                            sectors_[index(to)].travelDistance, hops};
+                    const int first = gate(step, path.entryGate).destinationGate;
+                    if (first != -1 && !validGate(first)) {
+                        return {};
+                    }
+                    return {first, sectors_[index(to)].travelDistance, hops};
                 }
                 if (!inside(path.previous)) {
                     break;
@@ -426,12 +379,12 @@ Route GalaxyRoutes::weightedRoute(SectorCoord from, SectorCoord to, Position sta
         if (owner(current) >= weights.size()) {
             continue;
         }
-        auto origin = visit.entryGate < 0 ? start : readGateSlot(current, visit.entryGate).scaledPosition;
+        auto origin = visit.entryGate < 0 ? start : gate(current, visit.entryGate).scaledPosition;
         for (int i = 0; i < kGateCount; ++i) {
             const auto& g = gate(current, i);
             SectorCoord other{g.destinationX, g.destinationY};
-            if (i == visit.entryGate || g.destinationGate < 0 || g.destinationGate > kGateCount ||
-                !inside(other) || owner(other) >= weights.size()) {
+            if (i == visit.entryGate || !validGate(g.destinationGate) || !inside(other) ||
+                owner(other) >= weights.size()) {
                 continue;
             }
             auto& next = visits[index(other)];
@@ -448,7 +401,7 @@ Route GalaxyRoutes::weightedRoute(SectorCoord from, SectorCoord to, Position sta
             travel += sectors_[index(current)].travelDistance;
             std::uint32_t estimate;
             if (other == to) {
-                auto lastLeg = separation(readGateSlot(to, g.destinationGate).scaledPosition, end);
+                auto lastLeg = separation(gate(to, g.destinationGate).scaledPosition, end);
                 travel += lastLeg;
                 estimate = lastLeg * weights[owner(to)];
             } else {

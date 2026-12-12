@@ -4,11 +4,10 @@
 #include "story/native/native_commands.hpp"
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 namespace x3::sector {
@@ -25,9 +24,7 @@ struct Gate {
     std::int8_t destinationX{-1};
     std::int8_t destinationY{-1};
     std::int16_t destinationGate{-1};
-    std::array<std::byte, 12> reserved{};
     Position scaledPosition{};
-    std::int32_t fourthComponent{};
 };
 
 struct Route {
@@ -60,7 +57,6 @@ public:
     void recomputeMinGateDistance(SectorCoord sector);
 
     int nextGate(SectorCoord from, SectorCoord to);
-    int cachedDistance(SectorCoord from, SectorCoord to);
     int cachedLength(SectorCoord from, SectorCoord to);
     Route weightedRoute(SectorCoord from, SectorCoord to, Position start, Position end,
                         const OwnerWeights& weights);
@@ -76,10 +72,7 @@ private:
         std::array<Gate, kGateCount> gates;
         std::uint16_t minimumGateDistance{0xffff};
         std::uint16_t owner{};
-        std::array<std::byte, 12> searchWorkspace{};
         std::uint16_t travelDistance{};
-        std::uint16_t reserved{};
-        std::array<std::byte, 12> alignment{};
     };
 
     struct CacheEntry {
@@ -93,8 +86,6 @@ private:
 
     static int index(SectorCoord sector);
     CacheEntry& entry(SectorCoord from, SectorCoord to);
-    Gate readGateSlot(SectorCoord sector, int slot) const;
-    void writeGateSlot(SectorCoord sector, int slot, const Gate& gate);
 };
 
 } // namespace x3::sector
