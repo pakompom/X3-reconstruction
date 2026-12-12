@@ -29,8 +29,14 @@ bool outsideBox(const Vec3& a, const Vec3& b, int limit) {
            wrappingAbs(sub(a.z, b.z)) > limit;
 }
 
-bool typeBit(int offset, unsigned bits) {
-    return unsigned(offset) < 32 && (bits & (1u << offset));
+bool skipCollisionGroup(MainType type) {
+    return type == MainType::Sun || type == MainType::Camera || type == MainType::Nebula ||
+           type == MainType::ExplosionBody;
+}
+
+bool skipPlanetPair(MainType other) {
+    return other == MainType::Bullet || other == MainType::Planet || other == MainType::Missile ||
+           other == MainType::Special;
 }
 
 // Sector_ContainsObject — Linux 0x0811f690 | Windows 0x00466d90
@@ -368,12 +374,12 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         }
     };
     for (int a = 0; a < 32; ++a) {
-        if (typeBit(a - 3, 0x1050001)) {
+        const auto type = MainType(a);
+        if (skipCollisionGroup(type)) {
             continue;
         }
         // Asteroids ignore one another and neither docking nor avoidance runs without a ship.
         // Debris can change type while still linked in its original group, so test it per pair.
-        const auto type = MainType(a);
         const bool skipOwnGroup =
             type == MainType::Bullet || type == MainType::Special || type == MainType::Asteroid;
         auto& firstGroup = space.children[a];
@@ -383,10 +389,12 @@ void SectorWorld::checkCollisions(SectorObject& space) {
             }
             int firstId = first.id;
             for (int b = skipOwnGroup ? a + 1 : a; b < 32; ++b) {
-                if (space.children[b].empty() || typeBit(b, 0x8280008)) {
+                const auto other = MainType(b);
+                if (space.children[b].empty() || skipCollisionGroup(other)) {
                     continue;
                 }
-                if ((a == 4 || b == 4) && typeBit(a + b - 4, 0x100411)) {
+                if ((type == MainType::Planet && skipPlanetPair(other)) ||
+                    (other == MainType::Planet && skipPlanetPair(type))) {
                     continue;
                 }
                 const auto& secondGroup = space.children[b];

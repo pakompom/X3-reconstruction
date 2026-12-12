@@ -156,7 +156,7 @@ void QueuedMeshParts::submit(SceneView& view, BodyStore& bodies, SceneGraph& gra
             if (graph.textureAnimations) {
                 for (auto& t : previous->textures) {
                     if (graph.textureAnimations->update(t, view.clock)) {
-                        previous->flags |= 0x2000;
+                        previous->flags |= InstanceFlag::TextureAnimationFinished;
                     }
                 }
             }

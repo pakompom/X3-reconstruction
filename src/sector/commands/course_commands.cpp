@@ -17,7 +17,7 @@ SectorWorld::dispatchCourse(std::uint16_t commandId, std::span<const story::Valu
     using story::NativeAction;
     using story::NativeResult;
     if (!((commandId >= story::SA_FlyObjectIntoContainer && commandId <= story::SA_WarpObjectIn &&
-           commandId != 0x19) ||
+           commandId != story::SA_StartInHangar) ||
           commandId == story::SA_SetPlayerLand || commandId == story::SA_RotateTurretToPos ||
           commandId == story::SA_CollectDebris)) {
         return std::nullopt;
