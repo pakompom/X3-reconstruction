@@ -41,10 +41,8 @@ struct ObjectIdentity {
     std::shared_ptr<StoryMemory> deletedMemory{};
 
     ~ObjectIdentity() {
-        // ORIGINAL_BUG: Deferred release debits the 16-byte instance header from class data,
-        // although allocation credits object data.
         if (deletedMemory) {
-            deletedMemory->release(AllocationClass::ClassData, kInstanceHeaderBytes);
+            deletedMemory->release(AllocationClass::ObjectData, kInstanceHeaderBytes);
         }
     }
 };

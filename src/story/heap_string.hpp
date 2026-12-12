@@ -49,40 +49,40 @@ struct HeapString : HeapEntry {
     HeapString(const HeapString&) = delete;
 
     HeapString(HeapString&& rhs) noexcept
-        : HeapEntry(std::move(rhs)), text(std::move(rhs.text)), tracked_(std::exchange(rhs.tracked_, false)) {
-    }
+        : HeapEntry(std::move(rhs)), text(std::move(rhs.text)),
+          trackedBytes_(std::exchange(rhs.trackedBytes_, 0)) {}
 
     ~HeapString() {
         releaseText();
     }
 
     void trackText() {
-        if (tracked_) {
-            return;
+        if (!trackedBytes_) {
+            trackedBytes_ = std::uint32_t(text.size() + 1);
+            system::accountRepresentedAllocation(0, trackedBytes_);
         }
-        tracked_ = true;
-        system::accountRepresentedAllocation(0, std::uint32_t(text.size() + 1));
     }
 
     // X_CopyStringN frees the old contents before allocating the replacement.
     // Linux 0x080cc4c0 | Windows 0x0050bc70
     void replaceText(std::string value) {
+        const bool tracked = trackedBytes_ != 0;
         releaseText();
         text = std::move(value);
-        if (tracked_) {
-            system::accountRepresentedAllocation(0, std::uint32_t(text.size() + 1));
+        if (tracked) {
+            trackText();
         }
     }
 
     std::string text;
 
 private:
-    bool tracked_ = false;
+    // The formatter may truncate at an embedded NUL after the allocation was charged.
+    std::uint32_t trackedBytes_{};
 
-    void releaseText() const {
-        if (tracked_) {
-            system::accountRepresentedRelease(
-                0, std::uint32_t(std::char_traits<char>::length(text.c_str()) + 1));
+    void releaseText() {
+        if (trackedBytes_) {
+            system::accountRepresentedRelease(0, std::exchange(trackedBytes_, 0));
         }
     }
 };
