@@ -496,8 +496,8 @@ std::optional<FileContents> AssetStore::read(std::string_view path) const {
 }
 
 // Linux 0x080dbe40, 0x080db680 | Windows 0x005068d0, 0x00506380
-std::optional<FileContents> AssetStore::readPreferred(std::string_view stem, std::string_view extensions,
-                                                      int languageId, const fs::path* looseRoot) const {
+std::optional<AssetLocation> AssetStore::resolvePreferred(std::string_view stem, std::string_view extensions,
+                                                          int languageId, const fs::path* looseRoot) const {
     auto location = locatePreferred(stem, extensions, languageId, looseRoot);
     if (location && location->memberLength) {
         // XF_OpenForRead repeats the exact-name bsearch after the extension-aware lookup.
@@ -506,8 +506,14 @@ std::optional<FileContents> AssetStore::readPreferred(std::string_view stem, std
         if (!resolved || !resolved->memberLength) {
             return std::nullopt;
         }
-        location = std::move(resolved);
+        return resolved;
     }
+    return location;
+}
+
+std::optional<FileContents> AssetStore::readPreferred(std::string_view stem, std::string_view extensions,
+                                                      int languageId, const fs::path* looseRoot) const {
+    auto location = resolvePreferred(stem, extensions, languageId, looseRoot);
     if (!location) {
         return std::nullopt;
     }

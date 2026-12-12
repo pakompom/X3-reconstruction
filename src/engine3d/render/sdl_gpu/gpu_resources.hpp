@@ -62,6 +62,7 @@ private:
     unsigned vertexCapacity_{}, vertexOffset_{};
 
     SDL_GPUCopyPass* copyPass();
+    void submitCopies();
     SDL_GPUTransferBufferLocation stage(const void*, std::size_t);
     Buffer createBuffer(SDL_GPUBufferUsageFlags, std::size_t);
 };

@@ -94,6 +94,18 @@ struct Bitmap {
     ImageLevel* lockPixelsForUpload();
     // In GPU face order. Only face zero is used for ordinary textures.
     std::array<std::vector<ImageLevel>, 6> faces;
+
+    // Archive-backed material maps can be reread at the original quality on
+    // first use or after device recreation. CPU access pins their pixels.
+    struct DdsSource {
+        vfs::AssetLocation file;
+        std::uint32_t flags;
+        int levels, quality;
+    };
+
+    std::unique_ptr<DdsSource> ddsSource;
+    bool restorePixels();
+    void discardPixels();
 };
 
 using BitmapRef = std::shared_ptr<Bitmap>;

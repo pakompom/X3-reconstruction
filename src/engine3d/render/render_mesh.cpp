@@ -105,16 +105,21 @@ void generateTangents(const ModelMesh& mesh, const FaceGroup& group, std::span<c
     }
 }
 
+bool indexedTangents(const MeshPart& part, const FaceGroup& group) {
+    return (part.flags & MeshPart::PrecomputedTangentsAndBounds) && !group.tangents.empty();
+}
+}
+
 // Linux 0x0816f200 | Windows 0x004dbea0, 0x004dcc30
-RenderGroup prepareGroup(ModelMesh& mesh, MeshPart& part, FaceGroup& group, bool bump, std::span<Word> remap,
-                         std::vector<Word>& used, std::uint32_t& flags) {
-    RenderGroup out;
-    out.material = group.material;
+PackedGroup MeshPacker::packGroup(const ModelMesh& mesh, std::size_t partIndex, std::size_t groupIndex) {
+    const auto& part = mesh.parts[partIndex];
+    const auto& group = part.groups[groupIndex];
+    const bool bump = mesh.rendering->parts[partIndex].groups[groupIndex].usesTangents;
+    PackedGroup out;
     out.usesTangents = bump;
-    out.boneRemap = group.boneRemap;
+    remap.resize(mesh.vertices.size(), -1);
     used.clear();
-    bool indexedFrames = (part.flags & MeshPart::PrecomputedTangentsAndBounds) && !group.tangents.empty();
-    if (indexedFrames) {
+    if (indexedTangents(part, group)) {
         for (const auto& t : group.tangents) {
             // Repeated frames leave a hole in the output and use the last mapping.
             if (remap[t.vertex] < 0) {
@@ -130,7 +135,6 @@ RenderGroup prepareGroup(ModelMesh& mesh, MeshPart& part, FaceGroup& group, bool
                     remap[v] = static_cast<Word>(out.vertexCount++);
                 }
             }
-            f.flags |= 0x100;
         }
     }
     auto count = std::size_t(out.vertexCount);
@@ -140,6 +144,9 @@ RenderGroup prepareGroup(ModelMesh& mesh, MeshPart& part, FaceGroup& group, bool
 #else
     system::NativeVector<float, 6> source(count * (bump ? 16 : 10));
 #endif
+    // The part-wide fallback only fills zero tangent pairs. Complete groups
+    // need no work, even if an earlier material required the fallback.
+    bool missingTangents = false;
     for (std::size_t i : used) {
         auto to = remap[i];
         const auto& v = mesh.vertices[i];
@@ -158,7 +165,7 @@ RenderGroup prepareGroup(ModelMesh& mesh, MeshPart& part, FaceGroup& group, bool
             continue;
         }
         if (!(part.flags & MeshPart::TangentFrameMask)) {
-            flags |= 0x800;
+            missingTangents = true;
             continue;
         }
         if (static_cast<std::size_t>(to) < group.tangents.size()) {
@@ -168,11 +175,11 @@ RenderGroup prepareGroup(ModelMesh& mesh, MeshPart& part, FaceGroup& group, bool
             put(source, 10 * count + 3 * to, t);
             put(source, 13 * count + 3 * to, bt);
             if ((part.flags & MeshPart::PrecomputedTangentsAndBounds) && (t == Float3{} || bt == Float3{})) {
-                flags |= 0x800;
+                missingTangents = true;
             }
         }
     }
-    if (bump && (flags & 0x800) && !group.tangents.empty()) {
+    if (missingTangents && !group.tangents.empty()) {
         generateTangents(mesh, group, remap, source, count);
     }
 
@@ -222,7 +229,6 @@ RenderGroup prepareGroup(ModelMesh& mesh, MeshPart& part, FaceGroup& group, bool
     }
     return out;
 }
-}
 
 // Linux 0x08171610 | Windows 0x004de3b0
 bool prepareBodyGeometry(ModelBody& body, RenderDefinitions* definitions) {
@@ -234,18 +240,23 @@ bool prepareBodyGeometry(ModelBody& body, RenderDefinitions* definitions) {
         auto out = std::make_shared<RenderMesh>();
         out->definitions = definitions;
         out->parts.reserve(mesh.parts.size());
-        std::vector<Word> used;
+        const bool bump = body.flags & ModelBody::HasBumpMap;
         for (auto& part : mesh.parts) {
             if (part.groups.empty()) {
                 return false;
             }
             auto& target = out->parts.emplace_back();
             target.groups.reserve(part.groups.size());
-            system::NativeVector<Word, 0> remap(mesh.vertices.size(), -1);
-            std::uint32_t flags = (body.flags & ModelBody::HasBumpMap) ? 2 : 0;
             for (auto& group : part.groups) {
-                target.groups.push_back(
-                    prepareGroup(mesh, part, group, body.flags & ModelBody::HasBumpMap, remap, used, flags));
+                auto& descriptor = target.groups.emplace_back();
+                descriptor.material = group.material;
+                descriptor.usesTangents = bump;
+                descriptor.empty = group.faces.empty();
+                if (!indexedTangents(part, group)) {
+                    for (auto& face : group.faces) {
+                        face.flags |= 0x100;
+                    }
+                }
                 Word texture = group.material;
                 if (texture < 0 || !definitions) {
                     continue;

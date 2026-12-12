@@ -61,29 +61,36 @@ SDL_GPUCopyPass* Uploads::copyPass() {
     return copy_;
 }
 
-void Uploads::submit() {
+void Uploads::submitCopies() {
     if (copy_) {
         SDL_EndGPUCopyPass(std::exchange(copy_, nullptr));
     }
     if (commands_ && !SDL_SubmitGPUCommandBuffer(std::exchange(commands_, nullptr))) {
         fail("Submitting GPU uploads");
     }
-    used_ = vertexOffset_ = 0;
+    used_ = 0;
 }
 
-// Append to unused space. Only cycle on wrap, so in-flight draws keep the previous backing store.
+void Uploads::submit() {
+    submitCopies();
+    vertexOffset_ = 0;
+    if (capacity_ > (4u << 20)) {
+        staging_.reset();
+        capacity_ = 0;
+    }
+}
+
+// A sector's first frame can upload hundreds of MiB. Cycling one transfer buffer
+// repeatedly before submission would retain a backing store for every wrap.
 SDL_GPUTransferBufferLocation Uploads::stage(const void* data, std::size_t bytes) {
     if (bytes > UINT32_MAX - 511u) {
         throw std::length_error("GPU transfer exceeds 4 GiB");
     }
     const unsigned size = (unsigned(bytes) + 511u) & ~511u;
-    if (size > capacity_) {
-        used_ = 0;
+    if (size > capacity_ - used_) {
+        submitCopies();
         capacity_ = std::max(4u << 20, size);
         staging_ = createTransfer(device_, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capacity_);
-    }
-    if (size > capacity_ - used_) {
-        used_ = 0;
     }
     auto* mapped = static_cast<std::byte*>(SDL_MapGPUTransferBuffer(device_, staging_.get(), used_ == 0));
     if (!mapped) {

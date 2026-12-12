@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
+#include <tuple>
 #include <utility>
 
 namespace x3::engine3d {
@@ -65,12 +66,15 @@ struct Device {
 
 struct CachedTexture {
     Image image;
+    std::shared_ptr<const Image> archiveImage;
     std::weak_ptr<video::Bitmap> source;
     std::uint64_t revision{};
 };
 
 struct Geometry {
     Buffer vertices, indices;
+    unsigned indexCount{};
+    SDL_GPUIndexElementSize indexSize{};
 };
 
 struct Quad {
@@ -147,8 +151,12 @@ struct GPURenderer::State {
     Pipelines pipelines{device};
     SDL_GPUSampleCount samples;
     std::unordered_map<Word, CachedTexture> textures;
+    // Different material names often resolve to the same DDS in a catalogue.
+    // Share only identical mip selections, never writable HUD or movie images.
+    using ArchiveKey = std::tuple<std::filesystem::path, std::uint32_t, int, int, int>;
+    std::map<ArchiveKey, std::weak_ptr<const Image>> archiveImages;
     using Mesh = std::weak_ptr<RenderMesh>;
-    std::map<Mesh, std::unordered_map<const RenderGroup*, Geometry>, std::owner_less<Mesh>> meshes;
+    std::map<Mesh, std::vector<std::vector<Geometry>>, std::owner_less<Mesh>> meshes;
     Image blank, black, blackCube;
     Image defaults[7];
     Image scene, multisample, depth, environment, environmentDepth, bloom[2];
@@ -337,11 +345,34 @@ struct GPURenderer::State {
     const Image& update(Word id, const RenderTexture& source) {
         auto& cached = textures[id];
         if (cached.source.lock() != source.bitmap || cached.revision != source.revision) {
-            uploads.upload(cached.image, *source.bitmap);
+            auto& bitmap = *source.bitmap;
+            if (bitmap.ddsSource) {
+                const auto& file = bitmap.ddsSource->file;
+                auto& shared = archiveImages[{file.physicalFile, file.offset, bitmap.width, bitmap.height,
+                                              bitmap.requestedLevels}];
+                cached.image = {};
+                cached.archiveImage = shared.lock();
+                if (!cached.archiveImage) {
+                    if (!bitmap.restorePixels()) {
+                        cached = {};
+                        return cached.image;
+                    }
+                    auto image = std::make_shared<Image>();
+                    uploads.upload(*image, bitmap);
+                    if (image->texture) {
+                        cached.archiveImage = image;
+                        shared = image;
+                    }
+                }
+                bitmap.discardPixels();
+            } else {
+                cached.archiveImage.reset();
+                uploads.upload(cached.image, bitmap);
+            }
             cached.source = source.bitmap;
             cached.revision = source.revision;
         }
-        return cached.image;
+        return cached.archiveImage ? *cached.archiveImage : cached.image;
     }
 
     const Image& texture(const SceneView& view, Word id, unsigned unit, bool substitute = true) {
@@ -375,11 +406,11 @@ struct GPURenderer::State {
         return unit == 4 ? blackCube : unit == 3 || unit == 5 ? blank : black;
     }
 
-    const Geometry& geometry(const std::shared_ptr<RenderMesh>& mesh, const RenderGroup& group) {
-        auto& buffers = meshes[mesh][&group];
-        if (!buffers.vertices) {
-            buffers.vertices = uploads.geometry(group.vertexData, SDL_GPU_BUFFERUSAGE_VERTEX);
-            buffers.indices = uploads.geometry(group.indexData, SDL_GPU_BUFFERUSAGE_INDEX);
+    std::vector<Geometry>& geometry(const std::shared_ptr<RenderMesh>& mesh, std::size_t part) {
+        auto it = meshes.try_emplace(mesh, mesh->parts.size()).first;
+        auto& buffers = it->second[part];
+        if (buffers.empty()) {
+            buffers.resize(mesh->parts[part].groups.size());
         }
         return buffers;
     }
@@ -469,6 +500,7 @@ void GPURenderer::beginFrame() {
     auto& s = *state_;
     std::erase_if(s.meshes, [](const auto& entry) { return entry.first.expired(); });
     std::erase_if(s.textures, [](const auto& entry) { return entry.second.source.expired(); });
+    std::erase_if(s.archiveImages, [](const auto& entry) { return entry.second.expired(); });
     s.resize();
 }
 
@@ -610,8 +642,12 @@ void GPURenderer::draw(const SceneView& view, const DrawPart& draw) {
                             : Float3{light.attenuation[0], light.attenuation[1], light.attenuation[2]};
         }
     }
-    for (const auto& group : mesh->parts[draw.part].groups) {
-        if (group.indexData.empty() || group.vertexData.empty()) {
+    const auto& groups = mesh->parts[draw.part].groups;
+    auto& geometry = s.geometry(mesh, draw.part);
+    MeshPacker packer;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        const auto& group = groups[i];
+        if (group.empty) {
             continue;
         }
         const auto material = materialPass(draw, group, view, lights, true);
@@ -669,13 +705,19 @@ void GPURenderer::draw(const SceneView& view, const DrawPart& draw) {
             }
             bindings[count++] = {image.texture.get(), s.pipelines.sampler(sampling)};
         }
-        const auto& buffers = s.geometry(mesh, group);
+        auto& buffers = geometry[i];
+        if (!buffers.vertices) {
+            const auto data = packer.packGroup(draw.mesh, draw.part, i);
+            buffers.vertices = s.uploads.geometry(data.vertexData, SDL_GPU_BUFFERUSAGE_VERTEX);
+            buffers.indices = s.uploads.geometry(data.indexData, SDL_GPU_BUFFERUSAGE_INDEX);
+            buffers.indexCount = unsigned(data.indices());
+            buffers.indexSize =
+                data.largeIndices ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT;
+        }
         s.bind(key, u, {buffers.vertices.get(), 0}, {bindings, count});
         SDL_GPUBufferBinding indices{buffers.indices.get(), 0};
-        SDL_BindGPUIndexBuffer(s.pass, &indices,
-                               group.largeIndices ? SDL_GPU_INDEXELEMENTSIZE_32BIT
-                                                  : SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_DrawGPUIndexedPrimitives(s.pass, unsigned(group.indices()), 1, 0, 0, 0);
+        SDL_BindGPUIndexBuffer(s.pass, &indices, buffers.indexSize);
+        SDL_DrawGPUIndexedPrimitives(s.pass, buffers.indexCount, 1, 0, 0, 0);
     }
 }
 

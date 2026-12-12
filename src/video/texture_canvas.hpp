@@ -26,6 +26,7 @@ public:
     recording::Recorder* recording{};
     BitmapRef TC_GetTextureEBM(int id, bool skipUpload);
     BitmapRef TC_GetOriginalTexture(int id);
+    bool preloadTexture(int id);
     void TC_UploadQueuedTextures();
     std::optional<movie::VideoSurface*> cachedMovieSurface(std::int16_t texture);
     unsigned revision(int id) const;
@@ -104,6 +105,7 @@ private:
     void queueUpload(int id);
     movie::VideoSurface* getMovieSurface(Word id, Cached& slot);
     std::map<Word, Cached> slots_;
+    std::weak_ptr<Bitmap> largestPreload_;
     std::optional<std::string> imageName_;
     BitmapRef blitImage_;
     engine3d::RenderDefinitions& definitions_;

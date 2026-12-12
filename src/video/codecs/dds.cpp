@@ -195,6 +195,27 @@ BitmapRef S_ReadDDS(std::span<const std::uint8_t> bytes, std::uint32_t flags, in
     return bitmap;
 }
 
+void Bitmap::discardPixels() {
+    if (ddsSource) {
+        faces = {};
+    }
+}
+
+bool Bitmap::restorePixels() {
+    if (!ddsSource || !faces[0].empty()) {
+        return true;
+    }
+    auto file = vfs::AssetInput::open(ddsSource->file);
+    auto bytes = file ? file->unpack() : std::nullopt;
+    auto image = bytes ? S_ReadDDS(*bytes, ddsSource->flags, ddsSource->levels, ddsSource->quality) : nullptr;
+    if (!image || image->width != width || image->height != height || image->cube != cube ||
+        image->storageFormat != storageFormat) {
+        return false;
+    }
+    faces = std::move(image->faces);
+    return true;
+}
+
 // CPU access to texture and surface pixels.
 ImageLevel rgbaPixels(const ImageLevel& image) {
     if (image.format == Format::Rgba && (!image.pitch || image.pitch == image.width * 4)) {

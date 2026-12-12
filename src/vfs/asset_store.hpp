@@ -81,6 +81,9 @@ public:
     std::optional<AssetLocation> locatePreferred(std::string_view stem, std::string_view extensions,
                                                  int languageId = 44,
                                                  const std::filesystem::path* looseRoot = nullptr) const;
+    std::optional<AssetLocation> resolvePreferred(std::string_view stem, std::string_view extensions,
+                                                  int languageId = 44,
+                                                  const std::filesystem::path* looseRoot = nullptr) const;
     std::optional<AssetInput> open(std::string_view path) const;
     std::optional<FileContents> readRaw(std::string_view path) const;
     std::optional<FileContents> readPacked(std::string_view path) const;

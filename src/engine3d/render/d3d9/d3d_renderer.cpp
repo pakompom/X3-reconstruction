@@ -564,7 +564,7 @@ void optimizeMesh(Com<Mesh9>& mesh, CleanMesh clean) {
 
 // S_3DCreatePart / S_3D_ConvertToSmallMesh. Linux 0x0816f200 | Windows 0x004dbea0, 0x004dd560
 GroupBuffers createMeshGroup(IDirect3DDevice9* device, CreateMesh create, CleanMesh clean,
-                             const RenderGroup& group, bool half, bool dec3, bool managed, DWORD processing) {
+                             const PackedGroup& group, bool half, bool dec3, bool managed, DWORD processing) {
     GroupBuffers gpu;
     auto size = group.indices() / 3;
     if (!size || size > UINT_MAX || !group.vertexCount ||
@@ -1024,21 +1024,22 @@ struct D3DRenderer::State {
         return SUCCEEDED(device->CreateVertexDeclaration(p, particleDecl.put()));
     }
 
-    std::vector<GroupBuffers>& buffers(const std::shared_ptr<RenderMesh>& mesh, std::size_t part,
-                                       bool managed) {
-        auto [it, added] = meshes.try_emplace(mesh);
-        if (added) {
-            for (const auto& p : mesh->parts) {
-                auto& groups = it->second.emplace_back();
-                for (const auto& group : p.groups) {
-                    const bool compact = bool(declarations[group.usesTangents]);
-                    groups.push_back(createMeshGroup(device, createMesh, cleanMesh, group,
-                                                     compact && halfVertices, compact && packedNormals,
-                                                     managed, vertexProcessing));
-                }
+    std::vector<GroupBuffers>& buffers(const ModelMesh& mesh, std::size_t part, bool managed) {
+        auto it = meshes.try_emplace(mesh.rendering, mesh.parts.size()).first;
+        auto& groups = it->second[part];
+        if (groups.empty()) {
+            MeshPacker packer;
+            const auto count = mesh.parts[part].groups.size();
+            groups.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto group = packer.packGroup(mesh, part, i);
+                const bool compact = bool(declarations[group.usesTangents]);
+                groups.push_back(createMeshGroup(device, createMesh, cleanMesh, group,
+                                                 compact && halfVertices, compact && packedNormals, managed,
+                                                 vertexProcessing));
             }
         }
-        return it->second[part];
+        return groups;
     }
 
     IDirect3DBaseTexture9* fallback(video::TextureLoader& loader, std::size_t unit) {
@@ -1763,11 +1764,12 @@ void D3DRenderer::draw(const SceneView& view, const DrawPart& draw) {
     auto* device = state.device;
     auto& mesh = draw.mesh.rendering;
     const auto& groups = mesh->parts[draw.part].groups;
-    auto& buffers = state.buffers(mesh, draw.part, view.options.renderFlags2 & RenderFlag2::ManagedBuffers);
     if ((draw.node.flags & (InstanceFlag::Visible | InstanceFlag::Invisible |
                             InstanceFlag::StarfieldStreak)) != InstanceFlag::Visible) {
         return;
     }
+    auto& buffers =
+        state.buffers(draw.mesh, draw.part, view.options.renderFlags2 & RenderFlag2::ManagedBuffers);
     const auto matrices = prepareMeshTransform(view, draw, state.inverse);
     const auto lights = selectLights(draw, view);
     const auto profile = state.profileFor(view.options.shaderQuality);

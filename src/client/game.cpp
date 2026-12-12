@@ -61,7 +61,7 @@ Game::Game(GameData& gameData, system::SystemState& systemSettings, video::Displ
         return program_ ? story::stringValue(*program_, v) : std::nullopt;
     };
 
-    data.graph.loadOriginalTexture = [this](int id) { raster.TC_GetOriginalTexture(id); };
+    data.graph.loadOriginalTexture = [this](int id) { raster.preloadTexture(id); };
     video.flipGameFrame = [this] { X_FlipVideoBuffers(); };
     video.pauseMovies = [this] { movies.pause(); };
     video.notifyLeave = [this] { CL_NotifyLeaveAndExit(); };

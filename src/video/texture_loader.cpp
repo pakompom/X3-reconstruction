@@ -59,14 +59,22 @@ BitmapRef TextureLoader::X_LoadTextureWithFallback(std::string_view file, std::u
         return {};
     };
     auto dds = [&](auto stem) -> BitmapRef {
-        if (auto bytes = assets_.readPreferred(stem, "pck dds", language_)) {
+        auto source = assets_.resolvePreferred(stem, "pck dds", language_);
+        auto file = source ? vfs::AssetInput::open(*source) : std::nullopt;
+        if (auto bytes = file ? file->unpack() : std::nullopt) {
 #ifdef X3_D3D9
             if (imageDevice) {
                 return readDeviceDDS(*bytes, flags, levels);
             }
 #endif
             int pressure = deviceSettings ? deviceSettings->cachePressure : 0;
-            return S_ReadDDS(*bytes, flags, levels, quality - pressure);
+            auto image = S_ReadDDS(*bytes, flags, levels, quality - pressure);
+            // Only archive members have a stable source. Loose mod files can change under us.
+            if (image && source->memberLength && (flags & 0x04000000)) {
+                image->ddsSource = std::make_unique<Bitmap::DdsSource>(
+                    Bitmap::DdsSource{std::move(*source), flags, levels, quality - pressure});
+            }
+            return image;
         }
         return {};
     };

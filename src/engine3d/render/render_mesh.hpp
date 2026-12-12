@@ -38,12 +38,16 @@ struct RenderGroup {
     system::RecordCharge<6, 44> geometry{true};
 #endif
     Word material{};
+    bool usesTangents{};
+    bool empty{};
+};
+
+struct PackedGroup {
     std::uint32_t vertexCount{};
     bool usesTangents{};
     bool largeIndices{};
     std::vector<std::uint8_t> vertexData;
     std::vector<std::uint8_t> indexData;
-    std::vector<Word> boneRemap;
 
     std::size_t stride() const {
 #ifdef X3_D3D9
@@ -56,6 +60,17 @@ struct RenderGroup {
     std::size_t indices() const {
         return indexData.size() / (largeIndices ? 4 : 2);
     }
+};
+
+// Reuse the vertex remap across groups. Packed bytes only live until the device
+// copies them, and can be rebuilt from the model after a device reset.
+class MeshPacker {
+public:
+    PackedGroup packGroup(const ModelMesh& mesh, std::size_t partIndex, std::size_t groupIndex);
+
+private:
+    std::vector<Word> remap;
+    std::vector<Word> used;
 };
 
 struct RenderPart {

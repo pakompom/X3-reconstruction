@@ -112,7 +112,7 @@ std::optional<story::NativeResult> Game::B3D_SysCall(std::uint16_t command, std:
 
     case B3D_PreCacheTexture: {
         int texture = data.rendering.B3D_GetTextureID(argString(0));
-        if (texture && raster.TC_GetOriginalTexture(texture)) {
+        if (texture && raster.preloadTexture(texture)) {
             data.rendering.textures[texture].flags |= TextureEntry::Persistent;
             return nativeReturn(1);
         }

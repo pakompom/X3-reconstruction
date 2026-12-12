@@ -12,6 +12,12 @@ BitmapRef TextureCanvas::TC_LoadOriginalTexture(int id) {
     if (!slot.bitmap) {
         slot.bitmap = engine3d::loadMaterialTexture(textures_, definitions_, id, settings_.interfaceScale,
                                                     settings_.renderFlags);
+        constexpr auto mutableFlags = engine3d::MPF_READABLE | engine3d::MPF_WRITEABLE |
+                                      engine3d::MPF_IMPORTPICTURE | engine3d::MPF_GENERATED |
+                                      engine3d::MPF_FONTSCALE;
+        if (slot.bitmap && (definitions_.textures[id].flags & mutableFlags)) {
+            slot.bitmap->ddsSource.reset();
+        }
     }
     return slot.bitmap;
 }
@@ -30,6 +36,33 @@ BitmapRef TextureCanvas::TC_GetOriginalTexture(int id) {
         return {};
     }
     return TC_LoadOriginalTexture(index);
+}
+
+// Keep the catalogue lookup, validation and file cache warm-up. Most of the
+// materials in a sector aren't visible, so don't pin all their mip chains.
+bool TextureCanvas::preloadTexture(int id) {
+    auto bitmap = TC_GetOriginalTexture(id);
+    if (!bitmap) {
+        return false;
+    }
+    // Keep at most one expensive decode (e.g. a planet's cloud layer) ready
+    // for the first draw. The renderer releases it as soon as it is staged.
+    if (bitmap->ddsSource && !bitmap->faces[0].empty()) {
+        auto largest = largestPreload_.lock();
+        if (largest == bitmap) {
+            return true;
+        }
+        if (!largest || !largest->ddsSource || largest->faces[0].empty() ||
+            largest->ddsSource->file.memberLength < bitmap->ddsSource->file.memberLength) {
+            if (largest) {
+                largest->discardPixels();
+            }
+            largestPreload_ = bitmap;
+        } else {
+            bitmap->discardPixels();
+        }
+    }
+    return true;
 }
 
 // TC_QueueTextureUpload and TC_UploadQueuedTextures. Linux 0x080ce2f0, 0x080ce340
@@ -62,6 +95,12 @@ BitmapRef TextureCanvas::TC_GetTextureEBM(int id, bool skipUpload) {
         return {};
     }
     auto bitmap = TC_LoadOriginalTexture(index);
+    if (bitmap && bitmap->ddsSource) {
+        if (!bitmap->restorePixels()) {
+            return {};
+        }
+        bitmap->ddsSource.reset();
+    }
     if (bitmap && !skipUpload) {
         queueUpload(index);
     }
