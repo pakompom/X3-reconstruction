@@ -342,37 +342,46 @@ struct GPURenderer::State {
         return {r.left * x - 1, 1 - r.top * y, r.right * x - 1, 1 - r.bottom * y};
     }
 
+    std::shared_ptr<const Image> archiveImage(video::Bitmap& bitmap) {
+        const auto& file = bitmap.ddsSource->file;
+        auto& shared = archiveImages[{file.physicalFile, file.offset, bitmap.width, bitmap.height,
+                                      bitmap.requestedLevels}];
+        if (auto existing = shared.lock()) {
+            bitmap.discardPixels();
+            return existing;
+        }
+        if (!bitmap.restorePixels()) {
+            return {};
+        }
+        auto image = std::make_shared<Image>();
+        uploads.upload(*image, bitmap);
+        bitmap.discardPixels();
+        shared = image;
+        return image;
+    }
+
     const Image& update(Word id, const RenderTexture& source) {
         auto& cached = textures[id];
-        if (cached.source.lock() != source.bitmap || cached.revision != source.revision) {
-            auto& bitmap = *source.bitmap;
-            if (bitmap.ddsSource) {
-                const auto& file = bitmap.ddsSource->file;
-                auto& shared = archiveImages[{file.physicalFile, file.offset, bitmap.width, bitmap.height,
-                                              bitmap.requestedLevels}];
-                cached.image = {};
-                cached.archiveImage = shared.lock();
-                if (!cached.archiveImage) {
-                    if (!bitmap.restorePixels()) {
-                        cached = {};
-                        return cached.image;
-                    }
-                    auto image = std::make_shared<Image>();
-                    uploads.upload(*image, bitmap);
-                    if (image->texture) {
-                        cached.archiveImage = image;
-                        shared = image;
-                    }
-                }
-                bitmap.discardPixels();
-            } else {
-                cached.archiveImage.reset();
-                uploads.upload(cached.image, bitmap);
-            }
-            cached.source = source.bitmap;
-            cached.revision = source.revision;
+        if (cached.source.lock() == source.bitmap && cached.revision == source.revision) {
+            return cached.archiveImage ? *cached.archiveImage : cached.image;
         }
-        return cached.archiveImage ? *cached.archiveImage : cached.image;
+        if (source.bitmap->ddsSource) {
+            // Reading a DAT member can flush the texture cache under memory pressure.
+            // Reacquire the entry after the read, even for an unsuccessful upload.
+            auto image = archiveImage(*source.bitmap);
+            auto& entry = textures[id];
+            if (!image) {
+                entry = {};
+                return entry.image;
+            }
+            entry = {{}, std::move(image), source.bitmap, source.revision};
+            return *entry.archiveImage;
+        }
+        cached.archiveImage.reset();
+        uploads.upload(cached.image, *source.bitmap);
+        cached.source = source.bitmap;
+        cached.revision = source.revision;
+        return cached.image;
     }
 
     const Image& texture(const SceneView& view, Word id, unsigned unit, bool substitute = true) {

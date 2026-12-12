@@ -12,12 +12,6 @@ BitmapRef TextureCanvas::TC_LoadOriginalTexture(int id) {
     if (!slot.bitmap) {
         slot.bitmap = engine3d::loadMaterialTexture(textures_, definitions_, id, settings_.interfaceScale,
                                                     settings_.renderFlags);
-        constexpr auto mutableFlags = engine3d::MPF_READABLE | engine3d::MPF_WRITEABLE |
-                                      engine3d::MPF_IMPORTPICTURE | engine3d::MPF_GENERATED |
-                                      engine3d::MPF_FONTSCALE;
-        if (slot.bitmap && (definitions_.textures[id].flags & mutableFlags)) {
-            slot.bitmap->ddsSource.reset();
-        }
     }
     return slot.bitmap;
 }
@@ -96,7 +90,7 @@ BitmapRef TextureCanvas::TC_GetTextureEBM(int id, bool skipUpload) {
     }
     auto bitmap = TC_LoadOriginalTexture(index);
     if (bitmap && bitmap->ddsSource) {
-        if (!bitmap->restorePixels()) {
+        if (!bitmap->restorePixels() || slots_[index].bitmap != bitmap) {
             return {};
         }
         bitmap->ddsSource.reset();
@@ -166,11 +160,12 @@ ImageLevel* TextureCanvas::writable(int id) {
 }
 
 movie::VideoSurface* TextureCanvas::getMovieSurface(Word id, Cached& slot) {
-    if (!slot.bitmap) {
+    auto bitmap = slot.bitmap;
+    if (!bitmap) {
         return nullptr;
     }
-    auto* image = uploadMovieFrame ? slot.bitmap->lockPixelsForUpload() : slot.bitmap->lockPixels();
-    if (!image) {
+    auto* image = uploadMovieFrame ? bitmap->lockPixelsForUpload() : bitmap->lockPixels();
+    if (!image || slot.bitmap != bitmap) {
         return nullptr;
     }
     movie::PixelFormat format;

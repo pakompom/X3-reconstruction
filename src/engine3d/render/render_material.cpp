@@ -769,9 +769,9 @@ video::BitmapRef loadMaterialTexture(video::TextureLoader& loader, const RenderD
             name += "_l";
         }
     }
-    return loader.X_OpenTexture(name, bitmapFlags | (depth <= 16   ? 0x100100u
-                                                     : depth <= 24 ? 0x80200u
-                                                                   : 0x82000u));
+    bitmapFlags |= depth <= 16 ? 0x100100u : depth <= 24 ? 0x80200u : 0x82000u;
+    constexpr auto mutableFlags = MPF_READABLE | MPF_WRITEABLE | MPF_IMPORTPICTURE | MPF_FONTSCALE;
+    return loader.X_LoadTextureWithFallback(name, bitmapFlags, false, 0, !(flags & mutableFlags));
 }
 
 // S3D_RenderMaterialPasses. Windows 0x004e1470

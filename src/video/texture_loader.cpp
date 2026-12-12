@@ -20,7 +20,8 @@ void TextureLoader::loadDefaultTextures() {
 
 // Linux 0x080d70a0 | Windows 0x00510e20
 BitmapRef TextureLoader::X_LoadTextureWithFallback(std::string_view file, std::uint32_t flags,
-                                                   bool suppressFallback, int levels) const {
+                                                   bool suppressFallback, int levels,
+                                                   bool materialMap) const {
     if (file.empty()) {
         return {};
     }
@@ -59,20 +60,43 @@ BitmapRef TextureLoader::X_LoadTextureWithFallback(std::string_view file, std::u
         return {};
     };
     auto dds = [&](auto stem) -> BitmapRef {
-        auto source = assets_.resolvePreferred(stem, "pck dds", language_);
-        auto file = source ? vfs::AssetInput::open(*source) : std::nullopt;
-        if (auto bytes = file ? file->unpack() : std::nullopt) {
 #ifdef X3_D3D9
-            if (imageDevice) {
-                return readDeviceDDS(*bytes, flags, levels);
-            }
+        if (imageDevice) {
+            auto bytes = assets_.readPreferred(stem, "pck dds", language_);
+            return bytes ? readDeviceDDS(*bytes, flags, levels) : nullptr;
+        }
 #endif
-            int pressure = deviceSettings ? deviceSettings->cachePressure : 0;
-            auto image = S_ReadDDS(*bytes, flags, levels, quality - pressure);
-            // Only archive members have a stable source. Loose mod files can change under us.
-            if (image && source->memberLength && (flags & 0x04000000)) {
-                image->ddsSource = std::make_unique<Bitmap::DdsSource>(
-                    Bitmap::DdsSource{std::move(*source), flags, levels, quality - pressure});
+        auto source = assets_.resolvePreferred(stem, "pck dds", language_);
+        if (!source) {
+            return {};
+        }
+        const int detail = quality - (deviceSettings ? deviceSettings->cachePressure : 0);
+        // Catalogue aliases can reuse a validated DDS header. Give each texture
+        // its own bitmap so a later CPU lock only changes that texture.
+        std::weak_ptr<Bitmap>* cached = nullptr;
+        if (materialMap && source->memberLength) {
+            cached = &materialMaps_[{source->physicalFile, source->offset, flags, levels, detail}];
+            if (auto ref = cached->lock(); ref && ref->ddsSource) {
+                auto image = std::make_shared<Bitmap>();
+                image->width = ref->width;
+                image->height = ref->height;
+                image->setImageHeader(32, ref->planeRowBytes);
+                image->flags = ref->flags;
+                image->cube = ref->cube;
+                image->requestedLevels = ref->requestedLevels;
+                image->mipFilter = ref->mipFilter;
+                image->storageFormat = ref->storageFormat;
+                image->ddsSource = ref->ddsSource;
+                return image;
+            }
+        }
+        auto input = vfs::AssetInput::open(*source);
+        if (auto bytes = input ? input->unpack() : std::nullopt) {
+            auto image = S_ReadDDS(*bytes, flags, levels, detail);
+            if (image && cached) {
+                image->ddsSource =
+                    std::make_shared<Bitmap::DdsSource>(std::move(*source), flags, levels, detail);
+                *cached = image;
             }
             return image;
         }
@@ -86,7 +110,7 @@ BitmapRef TextureLoader::X_LoadTextureWithFallback(std::string_view file, std::u
         }
         // ORIGINAL_BEHAVIOR: The first extension-aware open receives the complete name.
         // On failure the retry removes the explicit extension and tries DDS first.
-        return X_LoadTextureWithFallback(file.substr(0, file.size() - 4), flags, false, levels);
+        return X_LoadTextureWithFallback(file.substr(0, file.size() - 4), flags, false, levels, materialMap);
     }
     if (file.find("\\Desktop\\") == file.npos) {
         auto sep = file.find_last_of("/\\");

@@ -5,8 +5,10 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <tuple>
 
 #ifdef X3_D3D9
 struct IDirect3DDevice9;
@@ -103,7 +105,7 @@ struct Bitmap {
         int levels, quality;
     };
 
-    std::unique_ptr<DdsSource> ddsSource;
+    std::shared_ptr<const DdsSource> ddsSource;
     bool restorePixels();
     void discardPixels();
 };
@@ -157,10 +159,12 @@ public:
     void loadDefaultTextures();
     std::function<void(std::string_view)> report;
     BitmapRef X_LoadTextureWithFallback(std::string_view file, std::uint32_t flags, bool suppressFallback,
-                                        int levels = 0) const;
+                                        int levels = 0, bool materialMap = false) const;
     BitmapRef X_OpenTexture(std::string_view name, std::uint32_t flags, int levels = 0) const;
 
 private:
+    using DdsKey = std::tuple<std::filesystem::path, std::uint32_t, std::uint32_t, int, int>;
+    mutable std::map<DdsKey, std::weak_ptr<Bitmap>> materialMaps_;
 #ifdef X3_D3D9
     void rememberDefaultPoolImage(const BitmapRef&) const;
     mutable std::vector<std::weak_ptr<Bitmap>> defaultPoolImages_;
