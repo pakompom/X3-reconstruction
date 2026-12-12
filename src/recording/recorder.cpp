@@ -56,20 +56,22 @@ bool Recorder::B3D_InitRecording(std::string_view name) {
         state.close();
         return false;
     }
-    state.data.graph.flags |= SceneGraphFlag::Recording;
     auto& out = state.out.emplace(state.file->writer());
     out.cookie("RECO");
     out.u32(1);
     out.u32(static_cast<std::uint32_t>(std::time(nullptr)));
     out.cookie("RNAM");
-    if (!state.data.models.writeDynamic(out)) {
-        return false;
-    }
+    state.data.models.writeDynamic(out);
     state.bodyCount = state.data.models.dynamicBodyCount();
     state.cutCount = state.data.models.dynamicCutCount();
     out.cookie("RFRA");
     out.u32(state.realTime);
-    return out.good();
+    if (!out.good()) {
+        state.close();
+        return false;
+    }
+    state.data.graph.flags |= SceneGraphFlag::Recording;
+    return true;
 }
 
 // B3D_ExitRecording. Linux 0x08069bb0 | Windows 0x0048c620

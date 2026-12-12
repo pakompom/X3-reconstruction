@@ -128,6 +128,12 @@ bool Writer::text(std::string_view value, std::uint32_t maximum) {
     return good();
 }
 
+// Catalog and static texture names have a one-byte length, including empty slots.
+void Writer::assetName(std::string_view name) {
+    u8(static_cast<std::uint8_t>(checkedSize(name.size(), UINT8_MAX)));
+    cookie(name);
+}
+
 void Writer::u8(std::uint8_t value) {
     bytes({&value, 1});
 }

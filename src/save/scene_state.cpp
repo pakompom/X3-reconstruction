@@ -62,10 +62,7 @@ void writeTexture(Writer& out, TextureAnimation& animation, const SceneSaveHost&
     if (animation.flags & engine3d::TextureAnimationFlag::Static) {
         auto name = cstring(
             host.textureName(static_cast<std::uint16_t>(0u - static_cast<unsigned>(animation.definition))));
-        // ORIGINAL_BUG: The filename length wraps to one byte before writing the name.
-        auto length = static_cast<std::uint8_t>(name.size());
-        out.u8(length);
-        out.cookie(name.substr(0, length));
+        out.assetName(name);
     }
 }
 

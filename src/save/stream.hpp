@@ -52,6 +52,7 @@ public:
     void bytes(std::span<const std::uint8_t> data);
     void cookie(std::string_view value);
     bool text(std::string_view value, std::uint32_t maximum);
+    void assetName(std::string_view name);
     void u8(std::uint8_t value);
     void u16(std::uint16_t value);
     void u32(std::uint32_t value);

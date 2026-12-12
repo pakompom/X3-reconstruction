@@ -26,16 +26,10 @@ struct SlotHeader : SaveTitle {
     std::int32_t compileMarker{};
 };
 
-bool readTitle(Reader& in, bool listing, SlotHeader& title) {
-    if (!in.cookie("XSA3")) {
-        return false;
-    }
-    // ORIGINAL_BUG: A 1000-byte title or 100-byte story name loads, but
-    // X2_LoadSaveNames treats that same slot as empty.
-    const auto nameLimit = listing ? kMaxTitleBytes - 1 : kMaxTitleBytes;
-    const auto storyNameLimit = listing ? kMaxStoryNameBytes - 1 : kMaxStoryNameBytes;
-    if (!in.text(title.gameName, nameLimit) || !in.text(title.secondName, nameLimit) ||
-        !in.text(title.storyLocation, storyNameLimit)) {
+bool readTitle(Reader& in, SlotHeader& title) {
+    // ORIGINAL_DEVIATION: List every title P_Load accepts, including the exact byte limits.
+    if (!in.cookie("XSA3") || !in.text(title.gameName, kMaxTitleBytes) ||
+        !in.text(title.secondName, kMaxTitleBytes) || !in.text(title.storyLocation, kMaxStoryNameBytes)) {
         return false;
     }
     title.compileMarker = static_cast<std::int32_t>(in.u32());
@@ -157,16 +151,11 @@ bool saveSlot(const fs::path& directory, int slot, const SaveTitle& title, GameS
     writeScheduled(out, state.timers);
     if (!host.writeStoryState(out, state.story) || !writeSceneState(out, state.scene, state.catalog, host) ||
         !writeMovies(out, state.movies) || !writeGalaxy(out, state.galaxy) ||
-        !writeSectors(out, state.sectors, host)) {
+        !writeSectors(out, state.sectors, host) ||
+        (state.instruments && !writeInstruments(out, *state.instruments, host)) ||
+        !writeSound(out, state.sound)) {
         return false;
     }
-
-    // ORIGINAL_BUG: The save path ignores instrument and sound section failure returns.
-    // The matching load failures abort the load. The final writer check still catches I/O errors.
-    if (state.instruments) {
-        writeInstruments(out, *state.instruments, host);
-    }
-    writeSound(out, state.sound);
     out.cookie("/XSA");
     // ORIGINAL_DEVIATION: Retail proceeds to publish after a failed footer write or close.
     // Keep the previous slot when writing or closing the temporary file fails.
@@ -193,7 +182,7 @@ bool loadSlot(const fs::path& directory, int slot, GameSaveState& state, GameSav
     }
     auto in = file.reader();
     SlotHeader title;
-    if (!readTitle(in, false, title)) {
+    if (!readTitle(in, title)) {
         return fail();
     }
     // ORIGINAL_BEHAVIOR: Loading retains the current language, compile marker,
@@ -239,7 +228,7 @@ std::array<std::optional<SlotInfo>, kSlotCount> listSlots(const fs::path& direct
         }
         auto in = file.reader();
         SlotHeader title;
-        if (!readTitle(in, true, title)) {
+        if (!readTitle(in, title)) {
             continue;
         }
         std::error_code error;

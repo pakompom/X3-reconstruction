@@ -127,7 +127,10 @@ void Recorder::B3D_RecordFrame() {
     out.u32(state.realTime);
     if (state.bodyCount != models.dynamicBodyCount() || state.cutCount != models.dynamicCutCount()) {
         out.cookie("RNAM");
-        models.writeDynamic(out);
+        if (!models.writeDynamic(out)) {
+            B3D_ExitRecording();
+            return;
+        }
         state.bodyCount = models.dynamicBodyCount();
         state.cutCount = models.dynamicCutCount();
     }

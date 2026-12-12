@@ -38,11 +38,12 @@ bool ports(Fields& io, StationData& station, const SectorObject& object) {
     // type definition determines how many records are actually consumed.
     if (io.in) {
         station.savedPortCount = static_cast<std::int32_t>(io.in->u32());
-    } else {
-        io.out->u32(count);
-    }
-    if (io.in) {
         station.ports.clear();
+    } else {
+        if (count < 0 || static_cast<std::size_t>(count) > station.ports.size()) {
+            return false;
+        }
+        io.out->u32(count);
     }
     for (int i = 0; i < count; ++i) {
         if (!io.objectVersion()) {
@@ -50,9 +51,6 @@ bool ports(Fields& io, StationData& station, const SectorObject& object) {
         }
         if (io.in) {
             station.ports.emplace_back();
-        }
-        if (static_cast<std::size_t>(i) >= station.ports.size()) {
-            return false;
         }
         auto& port = station.ports[i];
         io.fields(port.animated, port.animatedCount, port.paths, port.pathCount, port.stage, port.updateTime,
@@ -68,11 +66,14 @@ void motionFields(Fields& io, ContainerMotion& motion) {
 }
 
 // Linux 0x080fa898 / 0x080fbf10 (inlined) | Windows 0x00436880
-void stationFields(Fields& io, StationData& station, const SectorObject& object) {
+bool stationFields(Fields& io, StationData& station, const SectorObject& object) {
     motionFields(io, station.motion);
-    if (io.objectVersion() && ports(io, station, object)) {
-        io.fields(station.friendlyGroups, station.hostileGroups, station.checkOtherRelation);
+    if (!io.objectVersion() || !ports(io, station, object)) {
+        // Loading can continue with the derived record after a base version mismatch.
+        return io.in != nullptr;
     }
+    io.fields(station.friendlyGroups, station.hostileGroups, station.checkOtherRelation);
+    return io.good();
 }
 
 // Linux 0x08134420 | Windows 0x00437670 (O_LoadSaveShipData)
@@ -93,6 +94,9 @@ void shipFields(Fields& io, ShipData& ship) {
 bool turrets(Fields& io, ShipData& ship, const SectorObject& object) {
     int count = io.in ? static_cast<std::int32_t>(io.in->u32()) : io.host.turretCount(object);
     if (io.out) {
+        if (count < 0 || static_cast<std::size_t>(count) > ship.turrets.size()) {
+            return false;
+        }
         io.out->u32(count);
     }
     for (int i = 0; i < count; ++i) {
@@ -101,9 +105,6 @@ bool turrets(Fields& io, ShipData& ship, const SectorObject& object) {
         }
         if (io.in) {
             ship.turrets.emplace_back();
-        }
-        if (static_cast<std::size_t>(i) >= ship.turrets.size()) {
-            return false;
         }
         auto& turret = ship.turrets[i];
         io.fields(turret.angleX, turret.angleY, turret.desiredX, turret.desiredY, turret.localPosition,
@@ -149,8 +150,7 @@ bool objectFields(Fields& io, SectorObject& object) {
                 std::fill(ship.collisions.begin() + std::max(0, ship.collisionCount), ship.collisions.end(),
                           ObjectRef{});
             }
-            stationFields(io, ship.station, object);
-            if (!io.objectVersion()) {
+            if (!stationFields(io, ship.station, object) || !io.objectVersion()) {
                 return false;
             }
             shipFields(io, ship);
@@ -159,14 +159,12 @@ bool objectFields(Fields& io, SectorObject& object) {
     // Linux 0x080fa898 / 0x080fbf10 (inlined) | Windows 0x00436880
     case ObjectType::Dock:
         return payload<StationData>(io, object, [&](auto& station) {
-            stationFields(io, station, object);
-            return io.objectVersion();
+            return stationFields(io, station, object) && io.objectVersion();
         });
     // Linux 0x080fad08 / 0x080fbaa8 (inlined) | Windows 0x004369b0
     case ObjectType::Factory:
         return payload<FactoryData>(io, object, [&](auto& factory) {
-            stationFields(io, factory.station, object);
-            return io.versionedFields(factory.connectionParent);
+            return stationFields(io, factory.station, object) && io.versionedFields(factory.connectionParent);
         });
     // Linux 0x080fb278 / 0x080fc060 (inlined) | Windows 0x0043b910
     case ObjectType::WarpGate:
@@ -258,14 +256,14 @@ void globals(Fields& io, SectorState& state) {
 
 // Linux 0x08123aa0 | Windows 0x00469fa0 (ST_SaveTake)
 bool writeTake(Fields& io, CutsceneTake& take) {
+    int paths = take.renderTake.id ? io.host.cutPathCount(take.renderTake) : 0;
+    if (paths < 0 || static_cast<std::size_t>(paths) > take.pathObjects.size()) {
+        return false;
+    }
     auto& out = *io.out;
     out.cookie("STAK");
     out.u32(kTakeHeaderBytes);
-    int paths = take.renderTake.id ? io.host.cutPathCount(take.renderTake) : 0;
     io.fields(take.id, take.renderTake.id, take.space, take.takeField10, paths);
-    if (paths > 0 && static_cast<std::size_t>(paths) > take.pathObjects.size()) {
-        return false;
-    }
     for (int i = 0; i < paths; ++i) {
         io.field(take.pathObjects[i]);
     }
@@ -317,12 +315,16 @@ bool writeSectors(Writer& out, SectorState& state, SectorSaveHost& host) {
     for (auto& object : state.objects) {
         out.cookie("SOBJ");
         out.u32(object.id);
-        // ORIGINAL_BUG: SA_Save ignores both O_Save and ST_SaveTake failures.
-        objectFields(io, object);
+        // ORIGINAL_DEVIATION: Abort on incomplete records before publishing the slot.
+        if (!objectFields(io, object)) {
+            return false;
+        }
     }
     out.u32(out.checkedCount(state.takes.size()));
     for (auto& take : state.takes) {
-        writeTake(io, take);
+        if (!writeTake(io, take)) {
+            return false;
+        }
     }
     out.cookie("/SEC");
     return out.good();

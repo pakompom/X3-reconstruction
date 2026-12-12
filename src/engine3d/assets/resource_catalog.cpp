@@ -98,15 +98,6 @@ std::string numberedFilename(Word id, const char* format) {
     return buffer;
 }
 
-void writeName(save::Writer& out, std::string_view name) {
-    // ORIGINAL_BEHAVIOR: Names use strlen modulo 256 for both the length and the bytes actually written.
-    const auto length = static_cast<std::uint8_t>(name.size());
-    out.u8(length);
-    if (length) {
-        out.bytes({reinterpret_cast<const std::uint8_t*>(name.data()), length});
-    }
-}
-
 std::string readName(save::Reader& in) {
     auto length = in.u8();
     if (!length) {
@@ -419,16 +410,11 @@ bool ResourceCatalog::readDynamic(save::Reader& in) {
 bool ResourceCatalog::writeDynamic(save::Writer& out) const {
     out.u32(static_cast<std::uint32_t>(dynamicBodyCount()));
     for (std::size_t i = kBaseBodies; i < bodies_.size(); ++i) {
-        writeName(out, bodies_[i].filename.view());
+        out.assetName(bodies_[i].filename.view());
     }
     out.u32(static_cast<std::uint32_t>(dynamicCutCount()));
     for (std::size_t i = kBaseCuts; i < cuts_.size(); ++i) {
-        // ORIGINAL_BUG: An absent cut name takes four zero bytes, although the reader consumes only one.
-        if (cuts_[i].filename.empty()) {
-            out.u32(0);
-        } else {
-            writeName(out, cuts_[i].filename.view());
-        }
+        out.assetName(cuts_[i].filename.view());
     }
     return out.good();
 }
