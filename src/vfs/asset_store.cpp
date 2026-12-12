@@ -14,7 +14,7 @@
 #ifdef _WIN32
 #include <io.h>
 #else
-#include <glob.h>
+#include <fnmatch.h>
 #endif
 
 namespace x3::vfs {
@@ -51,7 +51,13 @@ std::size_t lastFieldSeparator(std::string_view line) {
     return line.find_last_of(" \t");
 }
 
-// Linux 0x08161840, 0x08161940, 0x08161ab0 | Windows 0x004ec080, 0x00506ff0
+#ifndef _WIN32
+bool looseNameLess(std::string_view a, std::string_view b) {
+    return std::ranges::lexicographical_compare(a, b, {}, dosCharacter, dosCharacter);
+}
+#endif
+
+// S_OpenDirectorySearch. Windows TC 0x004d2230, AP 0x004d2950, FL 0x004ec080
 std::vector<std::string> looseCandidates(const fs::path& pattern) {
     std::vector<std::string> names;
 #ifdef _WIN32
@@ -64,23 +70,35 @@ std::vector<std::string> looseCandidates(const fs::path& pattern) {
         _findclose(handle);
     }
 #else
-    glob_t matches{};
-    if (glob(pattern.c_str(), 0, nullptr, &matches) == 0) {
-        for (std::size_t i = 0; i < matches.gl_pathc; ++i) {
-            names.push_back(fs::path(matches.gl_pathv[i]).filename().string());
+    // Only the filename is a pattern. Brackets in a mod or installation name are literal.
+    std::string mask;
+    for (char ch : pattern.filename().string()) {
+        if (ch == '[') {
+            mask += '\\';
+        }
+        mask += system::asciiLower(ch);
+    }
+    const bool all = mask == "*" || mask == "*.*";
+    std::error_code ec;
+    for (fs::directory_iterator it(pattern.parent_path(), ec), end; it != end; it.increment(ec)) {
+        auto name = it->path().filename().string();
+        if (all || fnmatch(mask.c_str(), system::lowercaseAscii(name).c_str(), 0) == 0) {
+            names.push_back(std::move(name));
         }
     }
-    globfree(&matches);
+    // Story loads scripts and director files in enumeration order. Approximate the
+    // usual NTFS order for ASCII names, independent of the host's locale.
+    std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
+        return looseNameLess(a, b) || (!looseNameLess(b, a) && a < b);
+    });
 #endif
     return names;
 }
 
-// A load can request hundreds of scripts from one directory. POSIX glob enumerates
-// the whole directory for every stem, even when only a single file matches.
+// Avoid enumerating the same directory for each of hundreds of script stems.
 std::vector<std::string> preferredCandidates(const fs::path& directory, const std::string& stem) {
 #ifndef _WIN32
-    if (!stem.empty() && stem.front() != '.' && stem.find_first_of("*?[") == stem.npos &&
-        directory.native().find_first_of("*?[\\") == std::string::npos) {
+    if (!stem.empty() && stem.find_first_of("*?") == stem.npos) {
         std::error_code ec;
         const auto modified = fs::last_write_time(directory, ec);
         if (!ec) {
@@ -93,15 +111,10 @@ std::vector<std::string> preferredCandidates(const fs::path& directory, const st
             static thread_local Listing last;
             // Windows finds the prefix without regard to case. Keep the spelling on disk
             // so the same loose mod also opens on a case-sensitive filesystem.
-            auto less = [](std::string_view a, std::string_view b) {
-                return std::ranges::lexicographical_compare(a, b, {}, system::asciiLower, system::asciiLower);
-            };
             if (last.path != directory || last.modified != modified) {
-                auto names = looseCandidates(directory / "*.*");
-                std::stable_sort(names.begin(), names.end(), less);
-                last = {directory, modified, std::move(names)};
+                last = {directory, modified, looseCandidates(directory / "*.*")};
             }
-            auto first = std::lower_bound(last.names.begin(), last.names.end(), stem, less);
+            auto first = std::lower_bound(last.names.begin(), last.names.end(), stem, looseNameLess);
             auto end = first;
             while (end != last.names.end() && system::startsIgnoreCase(*end, stem)) {
                 ++end;

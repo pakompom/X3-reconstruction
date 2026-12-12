@@ -729,6 +729,30 @@ constexpr NameValue kIcons[] = {
 #undef TARGET_ICONS
 #undef ICON_WITH_HIGHLIGHT
 
+// Windows TC 0x005509a0, AP 0x00550bc0. The atlases reuse numeric IDs, so the
+// menu and HUD additions must be distinguished from older icons with the same ID.
+template <GameEdition Edition> constexpr auto earlierIcons() {
+    constexpr bool tc = Edition == GameEdition::TC;
+    std::array<NameValue, tc ? 820 : 839> result{};
+    std::size_t i = 0;
+    for (auto icon : kIcons) {
+        if (icon.value >= (tc ? 568 : 571) && icon.value <= 598) {
+            continue;
+        }
+        if (icon.value >= (tc ? 120 : 135) && icon.name.starts_with("ICON_MENU_")) {
+            continue;
+        }
+        if (tc && icon.name == "ICON_HUD_RESIZE") {
+            continue;
+        }
+        result[i++] = icon;
+    }
+    return result;
+}
+
+constexpr auto kTcIcons = earlierIcons<GameEdition::TC>();
+constexpr auto kApIcons = earlierIcons<GameEdition::AP>();
+
 // Linux 0x081baf00 | Windows 0x00577dc8
 constexpr NameValue kShips[] = {
     {"SG_SH_TL", int(ShipClass::TL)},
@@ -757,7 +781,7 @@ constexpr NameValue kFactories[] = {
     {"SG_FAC_CCKIT", 8}, {"NULL", 0},
 };
 
-// Linux 0x081bb000 | Windows 0x00577298
+// Linux 0x081bb000 | Windows FL 0x00577298, AP 0x00552840, TC 0x005526d0
 constexpr NameValue kDocks[] = {
     {"SG_DOCK_TRADE", 0}, {"SG_DOCK_GONER", 1}, {"SG_DOCK_PIRATES", 2},  {"SG_DOCK_EQUIP", 3},
     {"SG_DOCK_HQ", 4},    {"SG_DOCK_KHAAK", 5}, {"SG_DOCK_EXCHANGE", 6}, {"NULL", 0},
@@ -778,7 +802,7 @@ constexpr NameValue kLasers[] = {
     {"SG_LASER_UNKNOWN2", 30},     {"SG_LASER_KYON", 31},         {"NULL", 0},
 };
 
-// Linux 0x081bb180 | Windows 0x00577d38
+// Linux 0x081bb180 | Windows FL 0x00577d38, AP 0x00552998, TC 0x00552820
 constexpr NameValue kMissiles[] = {
     {"SG_MISSILE_LIGHT", int(MissileClass::Light)},
     {"SG_MISSILE_MEDIUM", int(MissileClass::Medium)},
@@ -799,7 +823,7 @@ constexpr NameValue kMissiles[] = {
     {"NULL", 0},
 };
 
-// Linux 0x081bb220 | Windows 0x00577418
+// Linux 0x081bb220 | Windows FL 0x00577418, AP 0x00552a28, TC 0x005528a8
 constexpr NameValue kObjects[] = {
     {"OBJ_SHIP_M0", 2020},
     {"OBJ_SHIP_M1", 2021},
@@ -842,6 +866,24 @@ constexpr NameValue kObjects[] = {
     {"OBJ_SHIP_MISSILE_FRIGATE", 2153},
     {"NULL", 0},
 };
+
+// Keep the original IDs and the trailing NULL entry. IconTypes sizes its group array from this count.
+template <const auto& Table, class... Name> constexpr auto without(Name... names) {
+    std::array<NameValue, std::size(Table) - sizeof...(names)> result{};
+    std::size_t i = 0;
+    for (auto item : Table) {
+        if (((item.name != names) && ...)) {
+            result[i++] = item;
+        }
+    }
+    return result;
+}
+
+constexpr auto kTcDocks = without<kDocks>("SG_DOCK_EXCHANGE");
+constexpr auto kTcMissiles = without<kMissiles>("SG_MISSILE_COUNTER");
+constexpr auto kApObjects = without<kObjects>("OBJ_RELAYBEACON", "OBJ_SHIP_SPECIALDRONE",
+                                              "OBJ_SHIP_DRONECARRIER", "OBJ_SHIP_MISSILE_FRIGATE");
+constexpr auto kTcObjects = without<kApObjects>("OBJ_ORBITALLASER2", "OBJ_RECONDRONE");
 
 // Linux 0x081bb380 | Windows 0x00577580, AP 0x00552b50, TC 0x005529c0
 constexpr NameValue kParameters[] = {
@@ -1089,6 +1131,12 @@ constexpr auto kTcParameters = [] {
 } // namespace
 
 Names iconNames() {
+    if (gameEdition() == GameEdition::TC) {
+        return kTcIcons;
+    }
+    if (gameEdition() == GameEdition::AP) {
+        return kApIcons;
+    }
     return kIcons;
 }
 
@@ -1103,13 +1151,19 @@ Names globalNames() {
 }
 
 Names objectClasses() {
+    if (gameEdition() == GameEdition::TC) {
+        return kTcObjects;
+    }
+    if (gameEdition() == GameEdition::AP) {
+        return kApObjects;
+    }
     return kObjects;
 }
 
 Names groupNames(MainType type) {
     switch (type) {
     case MainType::Dock:
-        return kDocks;
+        return gameEdition() == GameEdition::TC ? Names{kTcDocks} : Names{kDocks};
     case MainType::Factory:
         return kFactories;
     case MainType::Ship:
@@ -1117,7 +1171,7 @@ Names groupNames(MainType type) {
     case MainType::Laser:
         return kLasers;
     case MainType::Missile:
-        return kMissiles;
+        return gameEdition() == GameEdition::TC ? Names{kTcMissiles} : Names{kMissiles};
     default:
         return {};
     }

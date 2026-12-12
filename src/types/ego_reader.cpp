@@ -1,5 +1,7 @@
 #include "ego_reader.hpp"
 
+#include "game/profile.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -320,9 +322,10 @@ std::int32_t EgoReader::namedInteger(Names names, std::string* unrecognized) {
     }
     if (unrecognized) {
         *unrecognized = std::move(name);
-    } else {
-        error_ = true;
     }
+    // TC 0x004e9e80 and AP 0x004ea440 stop reading on any unknown name.
+    // FL 0x00508150 lets callers collect the spelling and continue with ID zero.
+    error_ = !unrecognized || gameEdition() != GameEdition::FL;
     return 0;
 }
 

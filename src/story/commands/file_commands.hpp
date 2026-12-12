@@ -24,6 +24,9 @@ private:
     struct File {
         std::unique_ptr<std::FILE, Close> stream;
         bool catalog{};
+        bool textMode{};
+
+        std::int32_t print(std::string_view text) const;
     };
 
     system::HashTable<File> handles_;

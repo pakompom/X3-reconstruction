@@ -6,7 +6,6 @@
 #include <array>
 #include <bit>
 #include <chrono>
-#include <cstring>
 #include <limits>
 #include <zlib.h>
 #ifdef _WIN32
@@ -133,6 +132,27 @@ bool processCache(const vfs::AssetStore& assets, text::TextDatabase& texts, View
 
 } // namespace
 
+// Windows CRT text writes. TC 0x0051bbcb | AP 0x0051bc84 | FL 0x0053c4cd
+Int FileCommands::File::print(View text) const {
+    if (catalog) {
+        return 0;
+    }
+    std::size_t written = 0;
+#ifndef _WIN32
+    // The CRT inserts a CR before every LF and reports the original byte count.
+    if (textMode) {
+        for (auto lf = text.find('\n'); lf != View::npos; lf = text.find('\n', written)) {
+            written += std::fwrite(text.data() + written, 1, lf - written, stream.get());
+            if (written != lf || std::fwrite("\r\n", 1, 2, stream.get()) != 2) {
+                return narrow(written);
+            }
+            ++written;
+        }
+    }
+#endif
+    return narrow(written + std::fwrite(text.data() + written, 1, text.size() - written, stream.get()));
+}
+
 // SE_DispatchNativeCommand (SE_FOpen through SE_ChangeDir). Linux 0x080b5960 | Windows 0x004c89e0
 std::optional<NativeResult> FileCommands::dispatch(const Program& p, const vfs::AssetStore& assets,
                                                    text::TextDatabase& texts, std::uint16_t command,
@@ -173,7 +193,7 @@ std::optional<NativeResult> FileCommands::dispatch(const Program& p, const vfs::
         // ORIGINAL_DEVIATION: Retail opens the DAT in the requested mode even though
         // XF_Write rejects catalogue streams. Open it read-only to protect other members.
         File file{std::unique_ptr<std::FILE, Close>(openFile(path, catalog ? "rb" : std::string(*mode))),
-                  catalog};
+                  catalog, mode->find('b') == View::npos};
         if (file.stream && (!catalog || vfs::seekPhysical(file.stream.get(), offset, SEEK_SET))) {
             result = handles_.allocateKey(std::move(file));
         }
@@ -190,10 +210,9 @@ std::optional<NativeResult> FileCommands::dispatch(const Program& p, const vfs::
             break;
         }
         auto formatted = formatTemporaryAssetString(p, *format, args.subspan(2));
-        const auto length = std::strlen(formatted.c_str());
         auto* file = handles_.find(nativeInlineWord(args, 0));
-        if (file && !file->catalog) {
-            result = narrow(std::fwrite(formatted.data(), 1, length, file->stream.get()));
+        if (file) {
+            result = file->print(formatted.c_str());
         }
         break;
     }

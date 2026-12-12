@@ -1,6 +1,7 @@
 #include "vertices.hpp"
 
 #include "game/data.hpp"
+#include "game/profile.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,6 +55,12 @@ Vec3 fromLocal(Vec3 p, const SceneInstance& source, const SceneInstance& destina
 
 template <class Visitor>
 void walkVertices(GameData& data, SceneInstance& root, VertexFilter filter, Vec3 origin, Visitor visitor) {
+    // TC 0x00480307 and AP 0x0047fa47 load integer deltas directly into x87.
+    // FL 0x004990c9 rounds each to float before ranking vertices in double precision.
+    const bool roundToFloat = gameEdition() == GameEdition::FL;
+    auto coordinate = [roundToFloat](Word delta) -> double {
+        return roundToFloat ? static_cast<float>(delta) : static_cast<double>(delta);
+    };
     auto visit = [&](SceneInstance& instance) {
         if (!eligible(instance, filter, false)) {
             return true;
@@ -66,11 +73,9 @@ void walkVertices(GameData& data, SceneInstance& root, VertexFilter filter, Vec3
         for (std::size_t i = 0; i < mesh->vertices.size(); ++i) {
             Vec3 p = scale(unpack(mesh->vertices[i].position), instance.size);
             Vec3 d = p - nodeOrigin;
-            // ORIGINAL_BEHAVIOR: Coordinates lose precision at the int-to-float conversion, but
-            // competing vertices are ranked using double-precision products and sums.
-            const double dx = static_cast<float>(d.x);
-            const double dy = static_cast<float>(d.y);
-            const double dz = static_cast<float>(d.z);
+            const double dx = coordinate(d.x);
+            const double dy = coordinate(d.y);
+            const double dz = coordinate(d.z);
             double square = dx * dx + dy * dy + dz * dz;
             if (!visitor(square, instance, static_cast<int>(i), p)) {
                 return false;

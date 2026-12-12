@@ -280,13 +280,19 @@ void ObjectDatabase::load(const vfs::AssetStore& assets, SceneHost* host, const 
 void ObjectDatabase::readGlobals(EgoReader& in, const Report& report) {
     globals.clear();
     const auto names = globalNames();
-    for (Word i = 0, count = in.integer(); i < count && !in.failed(); ++i) {
+    const Word count = in.integer();
+    for (Word i = 0; i < count && !in.failed(); ++i) {
         std::string unknown;
         auto id = in.namedInteger(names, &unknown);
         globals.emplace_back(id, in.integer());
         if (!unknown.empty() && report) {
             report("Unknown global '" + unknown + "'");
         }
+    }
+    // TC 0x00435b90, AP 0x00434c30 and FL 0x0043e490 leave zeroed records after
+    // a failed read. Bound padding on damaged files as in readTable.
+    if (in.failed() && count > 0 && count <= 65536) {
+        globals.resize(count);
     }
 }
 
