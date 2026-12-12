@@ -55,7 +55,6 @@ public:
     bool loadEmbeddedBody(Word id, std::span<const std::uint8_t> bytes, bool binary,
                           std::string_view displayName) override;
     Diagnostic report{};
-    std::function<void(Word, std::string_view, bool binary)> trackBodyPath;
     std::function<void(const ModelBody&)> writeConvertedBinary;
     std::function<void()> updateMovies;
 

@@ -55,7 +55,6 @@ add_library(x3 STATIC
     src/engine3d/assets/shader_parameter.cpp
     src/engine3d/assets/skins.cpp
     src/engine3d/assets/table_scenes.cpp
-    src/engine3d/assets/tracked_files.cpp
     src/engine3d/assets/xbox_texture_export.cpp
     src/engine3d/collision/collision.cpp
     src/engine3d/collision/collision_tree.cpp
@@ -66,7 +65,6 @@ add_library(x3 STATIC
     src/engine3d/render/render_visibility.cpp
     src/engine3d/render/scene_buffers.cpp
     src/engine3d/render/scene_renderer.cpp
-    src/engine3d/render/shadows.cpp
     src/engine3d/scene/animation_takes.cpp
     src/engine3d/scene/body_textures.cpp
     src/engine3d/scene/device_lights.cpp

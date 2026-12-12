@@ -62,7 +62,6 @@ public:
     void setBodyLoadFailure(Word id, Word failed);
     void setCutLoadFailure(Word id, Word failed);
     Word bodyIsDummy(Word id) const;
-    Word shadowBody(Word id) const;
     Word collisionBody(Word id) const;
     bool setCollisionBody(Word id, Word collision);
     Word explosionEffect(Word id) const;

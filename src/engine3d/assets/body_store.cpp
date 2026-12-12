@@ -105,9 +105,6 @@ ModelBody* BodyStore::load(Word id) {
         auto data = assets_.readPreferred(stem, "pbb bob pbd bod", language_);
         if (data) {
             bool binary = data->size() >= 3 && std::equal(data->begin(), data->begin() + 3, "BOB");
-            if (trackBodyPath && id) {
-                trackBodyPath(id, stem + (binary ? ".pbb" : ".pbd"), binary);
-            }
             bool dummy = catalog_.bodyIsDummy(id) != 0;
             auto body = binary ? readBinaryBody(*data, id, dummy, definitions_, report)
                                : readTextBody(types::terminateUnpackedText(*data), id, dummy, definitions_,

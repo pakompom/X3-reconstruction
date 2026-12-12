@@ -268,12 +268,6 @@ void ResourceCatalog::setCutLoadFailure(Word id, Word failed) {
     }
 }
 
-// Linux 0x08064fc0 | Windows no paired entry identified
-Word ResourceCatalog::shadowBody(Word id) const {
-    Word i = bodyIndex(id);
-    return hasBody(i) ? bodies_[i].shadowBody : -1;
-}
-
 // Linux 0x08065020 | Windows 0x00487b70
 bool ResourceCatalog::setCollisionBody(Word id, Word value) {
     Word i = bodyIndex(id);

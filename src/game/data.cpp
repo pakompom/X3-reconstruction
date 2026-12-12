@@ -10,7 +10,7 @@ namespace x3 {
 GameData::GameData(std::filesystem::path root, int language)
     : assets(std::move(root)), models(engine3d::ResourceCatalog::Initialization::Deferred),
       bodies(assets, models, rendering, language), graph(bodies), scenes(assets, models, objects, language),
-      trackedFiles(assets, graph, bodies, scenes), language_(language) {
+      language_(language) {
     graph.textureAnimations = &animations;
     scenes.meshBackend = &bodies;
     models.reloadLensflaresAndDummies = [this] { reloadLensflaresAndDummies(); };

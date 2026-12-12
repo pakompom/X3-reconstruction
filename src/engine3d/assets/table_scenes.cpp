@@ -133,10 +133,6 @@ Cut* TableScenes::loadCut(Word id) {
     auto bytes = assets_.readPreferred(stem, "pbb bob pbd bod", language_);
     if (bytes) {
         bool binary = bytes->size() >= 3 && std::equal(bytes->begin(), bytes->begin() + 3, "CUT");
-        // ORIGINAL_BEHAVIOR: Resource tracking records the packed suffix even for a loose BOD/BOB.
-        if (trackCutPath && id) {
-            trackCutPath(id, stem + (binary ? ".pbb" : ".pbd"));
-        }
         auto scene = binary ? readBinaryCut(*bytes, id, *this, report, &keys_)
                             : readTextCut(types::terminateUnpackedText(*bytes), id, *this, report, &keys_);
         if (scene) {

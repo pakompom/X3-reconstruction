@@ -59,7 +59,6 @@ public:
 
     Diagnostic report{};
     std::function<void()> updateMovies;
-    std::function<void(Word, std::string_view)> trackCutPath;
     std::function<void(Cut&, DockPortDefinitions&)> buildDefinitionScene;
     std::function<void(Word exclusiveMaximum)> consumeRandom;
     // An installed mesh backend owns embedded bodies. With no backend, retain the original

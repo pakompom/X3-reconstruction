@@ -3,7 +3,6 @@
 #include "engine3d/assets/body_store.hpp"
 #include "engine3d/assets/render_definitions.hpp"
 #include "engine3d/assets/table_scenes.hpp"
-#include "engine3d/assets/tracked_files.hpp"
 #include "engine3d/scene/scene_graph.hpp"
 #include "engine3d/scene/texture_animations.hpp"
 #include "system/random.hpp"
@@ -35,7 +34,6 @@ public:
     engine3d::SceneGraph graph;
     types::ObjectDatabase objects;
     engine3d::TableScenes scenes;
-    engine3d::TrackedFiles trackedFiles;
 
 private:
     int language_;
