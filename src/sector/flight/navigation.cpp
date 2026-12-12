@@ -247,7 +247,7 @@ bool SectorWorld::shouldAvoid(SectorObject& ship, SectorObject& obstacle) {
     }
     if (isCapitalShip(ship, data.objects)) {
         if ((obstacle.type == MainType::Ship && !isBigShip(obstacle, data.objects)) ||
-            obstacle.type == MainType::Missile || isCollectible(obstacle)) {
+            isCollectible(obstacle)) {
             return false;
         }
     }
@@ -268,10 +268,6 @@ bool SectorWorld::shouldAvoid(SectorObject& ship, SectorObject& obstacle) {
                    100000) < shield) {
             return false;
         }
-    }
-    // ORIGINAL_BEHAVIOR: [dead] Both retail type filters exclude missiles before either missile check.
-    if (obstacle.type == MainType::Missile && (obstacle.flags & SectorObject::LaunchedMissile)) {
-        return false;
     }
     return ship.subtype == SS_SH_SPACEFLY || obstacle.type != MainType::Ship ||
            obstacle.subtype != SS_SH_SPACEFLY;

@@ -188,28 +188,6 @@ SectorObject* SectorWorld::create(MainType type, std::int16_t subtype) {
     return object;
 }
 
-// Linux 0x080f7c20, 0x08111cc0 | Windows inlined in SECT reader
-SectorObject* SectorWorld::createWithId(MainType type, std::int16_t subtype, int savedId) {
-    if (!savedId || registry_.contains(savedId) || static_cast<unsigned>(type) >= 32) {
-        return nullptr;
-    }
-    if (type != MainType::Space && type != MainType::ExplosionBody && type != MainType::Camera &&
-        type != MainType::Nebula && !data.objects.find(type, subtype)) {
-        return nullptr;
-    }
-    auto owner = std::make_unique<SectorObject>();
-    auto* object = owner.get();
-    initialize(*object, type, subtype);
-    object->id = savedId;
-    object->flags |= 0x200;
-    if (type == MainType::Space) {
-        object->videoIndex = 0;
-    }
-    registry_.add(savedId, std::move(owner));
-    roots_.push_back(object);
-    return object;
-}
-
 // Linux 0x080f7740 | Windows 0x00448bb0 (SA_Load allocates shells before recovering links)
 SectorObject* SectorWorld::allocateForLoad(MainType type, std::int16_t sub, int savedId) {
     if (!savedId || registry_.contains(savedId) || static_cast<unsigned>(type) >= 32) {

@@ -39,7 +39,7 @@ std::string fallbackName(MainType kind) {
 }
 
 // Linux 0x080f8530 | Windows 0x00449910 (instance and collision setup in O_InitObject)
-void SectorWorld::initializeAppearance(SectorObject& object, int flags, int flags2, int sound) {
+void SectorWorld::initializeAppearance(SectorObject& object, int flags, int sound) {
     if (object.type == MainType::Space) {
         return;
     }
@@ -72,7 +72,7 @@ void SectorWorld::initializeAppearance(SectorObject& object, int flags, int flag
             buildBulletCollision(node, {b.hitBox[0], b.hitBox[1], object.bullet.longitudinalScale}, 0,
                                  !(b.flags & Bullet::Beam) && (b.flags & Bullet::Zigzag));
         }
-        node.flags2 |= flags2;
+        node.flags2 |= InstanceFlag2::Bullet | InstanceFlag2::UseSceneBuffer;
     }
     node.flags |= flags;
     object.bodyId = node.bodyId;
@@ -95,7 +95,6 @@ void SectorWorld::initialize(SectorObject& object, MainType kind, std::int16_t s
     const auto* record = data.objects.find(kind, subtype);
     object.bodyId = record ? bodyId(record->common.body) : -1;
     int nativeFlags = 0;
-    int nativeFlags2 = 0;
     int sound = 0;
     int modelIndex = 0;
     const types::Cut* scene = nullptr;
@@ -109,7 +108,6 @@ void SectorWorld::initialize(SectorObject& object, MainType kind, std::int16_t s
         object.bullet.created = now_;
         object.bulletExpires = add(add(now_, b.chargeTime), b.lifetime);
         object.flags = 0x40004801;
-        nativeFlags2 = 0x20800000;
         sound = b.ambientSound;
         break;
     }
@@ -183,8 +181,6 @@ void SectorWorld::initialize(SectorObject& object, MainType kind, std::int16_t s
         sound = ship.engineSound;
         modelIndex = ship.engineGlow;
         nativeFlags = 0x20000;
-        // ORIGINAL_BUG: Both constructors compute flags2 for the spacefly but only OR it into bullet instances.
-        nativeFlags2 = subtype == SS_SH_SPACEFLY ? 0x20000000 : 0;
         object.skin = record->common.skin;
         break;
     }
@@ -283,7 +279,7 @@ void SectorWorld::initialize(SectorObject& object, MainType kind, std::int16_t s
         object.bodyId = -1;
         break;
     }
-    initializeAppearance(object, nativeFlags, nativeFlags2, sound);
+    initializeAppearance(object, nativeFlags, sound);
     if (modelIndex && object.instance) {
         object.instance->cutIndex = static_cast<std::int16_t>(modelIndex);
     }

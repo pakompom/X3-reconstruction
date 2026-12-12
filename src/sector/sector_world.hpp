@@ -107,7 +107,6 @@ public:
     }
 
     SectorObject* create(MainType type, std::int16_t subtype);
-    SectorObject* createWithId(MainType type, std::int16_t subtype, int savedId);
     SectorObject* allocateForLoad(MainType, std::int16_t subtype, int savedId);
     void setClock(int gameTime, int frameDelta);
     void configure();
@@ -198,7 +197,7 @@ private:
     int swarmRotationTime_{15000};
     int swarmWiggle_{8192};
     void initialize(SectorObject&, MainType, std::int16_t);
-    void initializeAppearance(SectorObject&, int instanceFlags, int instanceFlags2, int sound);
+    void initializeAppearance(SectorObject&, int instanceFlags, int sound);
     void createCutInstances(SectorObject&);
     void setBodySound(SectorObject&, int);
     void configureCockpits(SectorObject&, const types::Ship&);

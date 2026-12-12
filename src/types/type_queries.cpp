@@ -118,12 +118,6 @@ std::optional<TypeId> typeFromScene(const ObjectDatabase& database, Word cut, st
     return {};
 }
 
-// Linux 0x080e7b20 | Windows counterpart unlocated (SA_FindObjectTypeFromCut itself is at 0x0043d960)
-Word sceneTextId(const ObjectDatabase& database, Word cut) {
-    auto id = typeFromScene(database, cut);
-    return id ? database.find(id->main, id->sub)->common.textId : 3751;
-}
-
 // Linux 0x080f4780, 0x080f4910 | Windows 0x00446150, 0x00446280
 std::optional<TypeId> matchMine(const ObjectDatabase& database, TypeId first, TypeId second,
                                 std::optional<Word> race) {
@@ -224,18 +218,5 @@ BackgroundPart backgroundPart(const ObjectDatabase& database, Word body) {
         }
     }
     return BackgroundPart::Other;
-}
-
-// Linux 0x080e7f60 | Windows in SA_ApplySpecialBodyFlags (0x0043ddd0)
-Word specialBodyFlags(const ObjectDatabase& database, Word body) {
-    constexpr std::array<std::pair<unsigned, Word>, 4> kGroups{
-        {{0, 0x4000}, {1, 0x10000000}, {2, 0x200}, {4, 0x20}}};
-    for (auto [group, flag] : kGroups) {
-        if (std::ranges::any_of(database.specialBodies[group],
-                                [body](const Body& b) { return b.id == body; })) {
-            return flag;
-        }
-    }
-    return 0;
 }
 } // namespace x3::types
