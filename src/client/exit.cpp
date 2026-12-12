@@ -8,7 +8,7 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
-#include <limits>
+#include <iterator>
 #include <sstream>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -138,8 +138,7 @@ std::string writeBenchmarkResults(const Benchmark& benchmark, const system::Syst
     }
     auto path = directory / name;
     std::ofstream file(path);
-    // ORIGINAL_BEHAVIOR: Both FL executables kept the Albion Prelude benchmark title and 2008 footer.
-    const char* title = gameEdition() == GameEdition::TC ? "X3 - Terran Conflict" : "X3 - Albion Prelude";
+    const char* title = gameProfile().title;
     file << "--------------------------\n   " << title
          << "\n--------------------------\nGame Version: " << s.versionText << "\n\nOperating System:\t"
          << s.osDescription << "\nDirectX Version:\t" << s.graphicsApi << "\nGraphics Card Info:\t"
@@ -161,10 +160,12 @@ std::string writeBenchmarkResults(const Benchmark& benchmark, const system::Syst
     constexpr const char* kScenes[]{"Trade", "Fight", "Build", "Think"};
     double sum = 0;
     unsigned count = 0;
-    for (const char* scene : kScenes) {
-        auto sample = benchmark.samples.find(count);
+    for (int i = 0; i < int(std::size(kScenes)); ++i) {
+        const char* scene = kScenes[i];
+        auto sample = benchmark.samples.find(i);
         if (sample == benchmark.samples.end() || sample->second.average == 0) {
-            break;
+            file << "  Scene \"" << scene << "\"\t No samples\n";
+            continue;
         }
         const auto& value = sample->second;
         char line[200];
@@ -175,25 +176,24 @@ std::string writeBenchmarkResults(const Benchmark& benchmark, const system::Syst
         sum += value.average;
         ++count;
     }
-    // ORIGINAL_BEHAVIOR: Zero captured averages produce the x86 division's negative NaN.
-    double average = count ? sum / count : -std::numeric_limits<double>::quiet_NaN();
     auto printAverage = [&](std::ostream& out, int precision) {
-#ifndef _WIN32
-        if (!count) {
-            out << "-nan";
-            return;
+        if (count) {
+            out << std::fixed << std::setprecision(precision) << sum / count << " fps";
+        } else {
+            out << "No samples";
         }
-#endif
-        out << std::fixed << std::setprecision(precision) << average;
     };
     file << "\nOverall average framerate: ";
     printAverage(file, 1);
-    file << " fps\n\n\n(c)2008 EGOSOFT\nFor more information visit http://www.egosoft.com \n";
+    file << '\n';
+    file.close();
+    if (!file) {
+        return "Could not write benchmark results to " + path.string();
+    }
     std::ostringstream message;
     message << title << " - 3D benchmark completed.\n\nResults saved in " << path.string()
             << ".\nOverall average framerate: ";
     printAverage(message, 3);
-    message << " fps.";
     return message.str();
 }
 } // namespace x3::client

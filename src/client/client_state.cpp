@@ -3,7 +3,6 @@
 #include "engine3d/fixed_math.hpp"
 
 #include <algorithm>
-#include <cstdio>
 
 namespace x3::client {
 
@@ -77,26 +76,24 @@ void Benchmark::start(int id, int gameTime, std::uint32_t& profilingFlags) {
     active = true;
     frameCount = 0;
     scene = id;
+    samples[scene] = {};
     profilingFlags |= system::ProfilingFlag::BenchmarkSceneActive;
 }
 
 void Benchmark::stop(int gameTime, std::uint32_t& profilingFlags) {
-    if (!(profilingFlags & system::ProfilingFlag::Benchmark)) {
+    if (!active || !(profilingFlags & system::ProfilingFlag::Benchmark)) {
         return;
     }
-    auto& sample = samples[scene];
-    if (active) {
-        const float elapsed = engine3d::fixedDiv(engine3d::sub(gameTime, startTime), 1000) / 65536.f;
-        sample.average = static_cast<float>(frameCount) / elapsed;
-        active = false;
-        profilingFlags &= ~system::ProfilingFlag::BenchmarkSceneActive;
+    const int elapsed = engine3d::sub(gameTime, startTime);
+    if (elapsed > 0) {
+        samples[scene].average = 1000.f * frameCount / elapsed;
     }
-    // ORIGINAL_BUG: Both executables immediately erase the average they have just calculated.
-    sample = {};
+    active = false;
+    profilingFlags &= ~system::ProfilingFlag::BenchmarkSceneActive;
 }
 
 // Benchmark block in CL_GameLoop. Linux 0x08054150 | Windows 0x00477c60
-void Benchmark::frame(int gameTime, unsigned averageFps, std::uint32_t profilingFlags) {
+void Benchmark::frame(unsigned averageFps, std::uint32_t profilingFlags) {
     if (!active) {
         return;
     }
@@ -111,14 +108,6 @@ void Benchmark::frame(int gameTime, unsigned averageFps, std::uint32_t profiling
         }
     }
     sample.maximum = std::max(sample.maximum, fps);
-    const int ms = engine3d::add(engine3d::sub(gameTime, startTime), 3000);
-    char text[800]{};
-    std::snprintf(
-        text, sizeof(text),
-        "timecode:\t%02d:%02d:%03d\n\navg FPS:\t%3d\n\nmin FPS:\t%02.1f\nmax FPS:\t%02.1f\n\ntriangles processed:\t%d",
-        ms / 60000 % 60, ms / 1000 % 60, ms % 1000, static_cast<int>(averageFps), sample.minimum,
-        sample.maximum, 0);
-    display = text;
 }
 
 } // namespace x3::client

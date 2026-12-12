@@ -27,10 +27,9 @@ struct Benchmark {
     };
 
     std::map<int, Sample> samples;
-    std::string display;
     void start(int scene, int gameTime, std::uint32_t& profilingFlags);
     void stop(int gameTime, std::uint32_t& profilingFlags);
-    void frame(int gameTime, unsigned averageFps, std::uint32_t profilingFlags);
+    void frame(unsigned averageFps, std::uint32_t profilingFlags);
 };
 
 struct ClientState {

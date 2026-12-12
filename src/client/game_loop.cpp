@@ -465,7 +465,7 @@ bool Game::CL_RunFrame() {
         X_SaveScreenshot();
     }
     state.screenshotPending = false;
-    state.benchmark.frame(time.gameTimeMs, clock.averageFps, settings.profilingFlags);
+    state.benchmark.frame(clock.averageFps, settings.profilingFlags);
     return !state.exitLocation;
 }
 
