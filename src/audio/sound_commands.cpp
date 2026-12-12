@@ -29,20 +29,23 @@ story::NativeResult dispatchSoundCommand(SoundSystem& sound, const story::Progra
         return source ? play(sound.playSound3D(caller, id, &*source)) : story::nativeReturn(0);
     }
 
+    // SFX_LoadMOD. TC 0x0049c300, AP 0x0049bc10, FL 0x004b8170.
+    // Retail reports a slot but never assigns a handle, so slot 1 stays free.
     case story::SFX_LoadMOD: {
-        if (args.empty()) {
+        if (args.empty() || !story::stringValue(program, args.front()) ||
+            (sound.deviceFlags() & DeviceFlag::NoMusic)) {
             return story::nativeReturn(0);
         }
-        auto filename = story::stringValue(program, args.front());
-        return story::nativeReturn(filename ? sound.loadModule(caller, *filename) : 0);
+        const int slot = caller.engine ? 1 : static_cast<std::int16_t>(caller.call);
+        return story::nativeReturn(slot > 0 && slot <= SoundSystem::kModuleSlots ? slot : 0);
     }
-
     case story::SFX_PlayMOD:
-        return story::nativeReturn(sound.playModule(shortId));
-    case story::SFX_StopMOD:
-        return story::nativeReturn(sound.stopModule());
     case story::SFX_FreeMOD:
-        return story::nativeReturn(sound.freeModule(shortId));
+    case story::SFX_SetMODAttributes:
+    case story::SFX_ReadMODAttributes:
+        return story::nativeReturn(0);
+    case story::SFX_StopMOD:
+        return story::nativeReturn(!(sound.deviceFlags() & DeviceFlag::NoMusic));
     case story::SFX_SetFXVolume:
         return story::nativeReturn(sound.setEffectsVolume(shortId));
     case story::SFX_SetMODVolume:
@@ -58,11 +61,6 @@ story::NativeResult dispatchSoundCommand(SoundSystem& sound, const story::Progra
     case story::SFX_GetMasterVolume:
         return story::nativeReturn(sound.deviceFlags() & DeviceFlag::NoMusic ? 0
                                                                              : sound.volumes().masterVolume);
-    case story::SFX_SetMODAttributes:
-        return story::nativeReturn(
-            sound.setModuleAttributes(shortId, static_cast<std::int16_t>(story::nativeInteger(args, 1))));
-    case story::SFX_ReadMODAttributes:
-        return story::nativeReturn(sound.moduleAttributes(shortId));
     case story::SFX_GetSampleDuration:
         return story::nativeReturn(sound.duration(id));
     case story::SFX_SetChannelInfo:

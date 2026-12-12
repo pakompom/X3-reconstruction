@@ -42,7 +42,7 @@ public:
     void P_StartStoryLocation(std::string_view name);
     void CL_FlushAssetCaches();
     void B3D_FreeAllBodies(bool force);
-    void P_UnloadLocation(bool includePersistent);
+    void P_UnloadLocation();
     void CL_UpdateAudioMovieAndTimerEvents();
     void CL_NotifyLeaveAndExit();
 

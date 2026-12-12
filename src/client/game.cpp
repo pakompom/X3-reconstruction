@@ -150,7 +150,7 @@ Game::~Game() {
     effects.shutdown();
     world.reset();
     instruments.shutdown();
-    P_UnloadLocation(true);
+    P_UnloadLocation();
 
     data.graph.loadOriginalTexture = {};
     video.flipGameFrame = {};
@@ -226,7 +226,7 @@ void Game::sendResult(int engine, int cookie, int value) {
 
 // Linux 0x0805e850 | Windows 0x004b35c0
 bool Game::P_LoadStoryLocation(std::string_view name, bool configuration) {
-    P_UnloadLocation(false);
+    P_UnloadLocation();
     return SB_LoadLocation(name, configuration);
 }
 
@@ -293,7 +293,7 @@ bool Game::SB_LoadLocation(std::string_view name, bool configuration) {
 }
 
 // Linux 0x0805e8a0 | Windows 0x004b35f0
-void Game::P_UnloadLocation(bool includePersistent) {
+void Game::P_UnloadLocation() {
     if (natives_) {
         natives_->timers().clear();
     }
@@ -302,7 +302,7 @@ void Game::P_UnloadLocation(bool includePersistent) {
         runtime_->unloadProgram();
     }
     program_.reset();
-    sound.clearLocation(includePersistent);
+    sound.clearLocation();
     data.graph.shadowAlpha = 200;
     data.graph.reset();
     B3D_FreeAllBodies(true);

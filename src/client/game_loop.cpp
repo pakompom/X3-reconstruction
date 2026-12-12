@@ -94,7 +94,7 @@ void Game::CL_InitGame(const LaunchOptions& options) {
         if (showLauncher && !showLauncher()) {
             P_Leave(0);
         }
-        P_UnloadLocation(false);
+        P_UnloadLocation();
     }
     systemTimer = 12;
     for (const auto& mod : settings.modNames) {
@@ -478,7 +478,7 @@ void Game::CL_EndLocation() {
     sound.unloadDefinitions();
     world.reset();
     instruments.shutdown();
-    P_UnloadLocation(false);
+    P_UnloadLocation();
     time.timeScale = engine3d::kFixedOne;
     video.input.S_PopKeyEvent();
 }

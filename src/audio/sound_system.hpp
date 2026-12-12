@@ -6,7 +6,6 @@
 #include "samples.hpp"
 #include "save/sections.hpp"
 #include "sound_flags.hpp"
-#include "system/game_string.hpp"
 #include "system/random.hpp"
 
 #include <list>
@@ -71,7 +70,6 @@ public:
     SoundSystem& operator=(const SoundSystem&) = delete;
 
     SoundDefinitions definitions;
-    void preload();
     void unloadDefinitions();
     bool loadEffectSample(int id);
 
@@ -91,7 +89,7 @@ public:
     bool stopSample(int id);
     bool stopChannel(int id, int channel);
     void stopAll();
-    void clearLocation(bool includePersistent);
+    void clearLocation();
     void purgeUnused();
     void update();
     save::SoundState saveState() const;
@@ -124,14 +122,8 @@ public:
     }
 
     void setMusicType(int type);
-    int loadModule(ReplyAddress caller, std::string_view filename);
-    bool playModule(std::int16_t id);
-    bool stopModule();
-    bool freeModule(std::int16_t id);
-    bool setModuleAttributes(std::int16_t id, std::int16_t flags);
-    std::int16_t moduleAttributes(std::int16_t id) const;
+    static constexpr int kModuleSlots = 10;
     std::int16_t privateInfo(std::uint16_t id) const;
-    void cdFinished();
     std::int16_t language{};
     std::int16_t reversePanning{};
     std::uint32_t scriptFlags{};
@@ -150,12 +142,6 @@ private:
         int sampleId{};
         std::int16_t priority{};
         bool repeat{};
-    };
-
-    struct Module {
-        system::GameString<9> name;
-        bool handle{};
-        std::int16_t flags{};
     };
 
     const vfs::AssetStore& assets_;
@@ -190,10 +176,6 @@ private:
         return channel(32);
     }
 
-    std::array<Module, 11> modules_{};
-    std::int16_t currentModule_{};
-    ReplyAddress cdReply_{};
-
     Cached* findSample(int id);
     Cached* load(int id, std::uint16_t flags);
     SoundDefinition* loadDefinition(int id);
@@ -205,7 +187,6 @@ private:
     void releaseChannels(int sampleId);
     int varyVolume(const SoundDefinition& definition, int volume);
     int varyPitch(const SoundDefinition& definition);
-    bool hasModule(int id) const;
 };
 
 } // namespace x3::audio

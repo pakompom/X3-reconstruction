@@ -101,20 +101,6 @@ bool SoundSystem::loadDefinitionSample(int id, SoundDefinition& definition) {
     return true;
 }
 
-// Linux 0x0809b8a0 | Windows eager-load routine has no retained call to SFX_LoadSample
-void SoundSystem::preload() {
-    // ORIGINAL_BEHAVIOR: [dead] Linux has no callers for this helper. Even
-    // samples without AutoFree are loaded on demand.
-    for (std::size_t p = 0; p < definitions.pools.size(); ++p) {
-        auto& pool = definitions.pools[p];
-        for (std::size_t n = 0; n < pool.size(); ++n) {
-            if (!(pool[n].flags & EffectFlag::AutoFree)) {
-                loadDefinitionSample(int(100 * p + n), pool[n]);
-            }
-        }
-    }
-}
-
 // Linux 0x0809b970 | Windows 0x004b74d0 (XS_UnloadSounds)
 void SoundSystem::unloadDefinitions() {
     for (std::size_t p = 0; p < definitions.pools.size(); ++p) {
