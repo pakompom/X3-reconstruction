@@ -62,7 +62,8 @@ ShaderParameter::ShaderParameter(std::string key, std::array<float, 4> value)
 
 // B3D_ShaderParamInitMatrix3x3. Linux 0x08066940 | Windows 0x00489120
 ShaderParameter::ShaderParameter(std::string key, const std::array<Word, 9>& value)
-    : name(std::move(key)), nameId(classifyEffectParameter(name)), type(ShaderParamType::Matrix3) {
+    : name(std::move(key)), nameId(classifyEffectParameter(name)), type(ShaderParamType::Matrix3),
+      matrix(16) {
     for (unsigned row = 0; row < 3; ++row) {
         std::copy_n(value.begin() + 3 * row, 3, matrix.begin() + 4 * row);
     }
@@ -71,7 +72,7 @@ ShaderParameter::ShaderParameter(std::string key, const std::array<Word, 9>& val
 // B3D_ShaderParamInitMatrix4x4. Linux 0x08066c00 | Windows 0x004892c0
 ShaderParameter::ShaderParameter(std::string key, const std::array<Word, 16>& value)
     : name(std::move(key)), nameId(classifyEffectParameter(name)), type(ShaderParamType::Matrix4),
-      matrix(value) {}
+      matrix(value.begin(), value.end()) {}
 
 // B3D_ShaderParamInitString. Linux 0x08066ef0 | Windows 0x00489460
 ShaderParameter::ShaderParameter(std::string key, std::string value, RenderDefinitions& definitions)

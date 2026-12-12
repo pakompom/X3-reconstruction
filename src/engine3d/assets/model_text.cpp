@@ -1,6 +1,7 @@
 #include "body_workspace.hpp"
 #include "client/exit.hpp"
 #include "model.hpp"
+#include "system/record_allocator.hpp"
 #include "video/pixel_format.hpp"
 
 #include <algorithm>
@@ -140,11 +141,19 @@ bool textMaterial(EgoReader& in, Word version, ModelBody& body, RenderDefinition
     return !in.failed();
 }
 
+// Retail charges a full face buffer for each material slot, even for points and lines.
+// Keep that accounting while growing the reusable scratch space with actual triangles.
+struct GroupScratch {
+    static constexpr unsigned limit = 200000;
+    system::RecordCharge<3, limit * sizeof(ModelFace)> charge{true};
+    std::vector<ModelFace> faces;
+};
+
 // Vertices are shared across parts in a LOD, with the original first-insertion preference.
 struct MeshBuilder {
     ModelMesh& mesh;
     BodyLoadWorkspace& work;
-    std::vector<system::NativeVector<ModelFace, 3>>& groupFaces;
+    std::vector<GroupScratch>& scratch;
     std::map<std::tuple<Word, Word, Word, Word>, std::vector<Word>> byPosition;
     bool hasSecondary{};
 
@@ -192,16 +201,11 @@ struct MeshBuilder {
             group = part.groups.end() - 1;
         }
         auto index = std::size_t(group - part.groups.begin());
-        if (groupFaces.size() <= index) {
-            groupFaces.resize(index + 1);
+        if (scratch.size() <= index) {
+            scratch.resize(index + 1);
         }
-        auto& faces = groupFaces[index];
-        // ORIGINAL_BEHAVIOR: Each material slot gets the entire 200,000-face scratch buffer
-        // on first use, including slots created for lines and points.
-        if (!faces.capacity()) {
-            faces.reserve(200000);
-        }
-        if (faces.size() + std::max(0, poly.count - 2) > 200000) {
+        auto& faces = scratch[index].faces;
+        if (faces.size() + std::max(0, poly.count - 2) > GroupScratch::limit) {
             return false;
         }
         std::array<Word, 4> vertices{};
@@ -269,8 +273,8 @@ bool readPart(EgoReader& in, Word material, MeshBuilder& builder, ModelBody& bod
     MeshPart& part = builder.mesh.parts.emplace_back();
     auto& polys = builder.work.polygons;
     polys.clearCount();
-    for (auto& faces : builder.groupFaces) {
-        faces.clear();
+    for (auto& group : builder.scratch) {
+        group.faces.clear();
     }
     bool allTransparent = true;
     bool negative = false;
@@ -342,7 +346,8 @@ bool readPart(EgoReader& in, Word material, MeshBuilder& builder, ModelBody& bod
         }
     }
     for (std::size_t i = 0; i < part.groups.size(); ++i) {
-        part.groups[i].faces.assign(builder.groupFaces[i].begin(), builder.groupFaces[i].end());
+        const auto& faces = builder.scratch[i].faces;
+        part.groups[i].faces.assign(faces.begin(), faces.end());
     }
     Word count = 0;
     for (auto& group : part.groups) {
@@ -384,7 +389,7 @@ std::optional<ModelBody> readTextBody(std::span<const std::uint8_t> bytes, Word 
                                       BodyLoadWorkspace* workspace, std::string_view filename) {
     BodyLoadWorkspace fallback;
     auto& work = workspace ? *workspace : fallback;
-    std::vector<system::NativeVector<ModelFace, 3>> groupFaces;
+    std::vector<GroupScratch> scratch;
     EgoReader in(bytes);
     auto invalid = [&](const char* section) {
         if (report) {
@@ -454,7 +459,7 @@ std::optional<ModelBody> readTextBody(std::span<const std::uint8_t> bytes, Word 
             }
         } release{work};
 
-        MeshBuilder builder{mesh, work, groupFaces, {}, false};
+        MeshBuilder builder{mesh, work, scratch, {}, false};
         if (in.consumeTextMarker("BONES:")) {
             Word n = in.integer();
             for (Word i = 0; i < n && !in.failed(); ++i) {

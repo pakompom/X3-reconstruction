@@ -114,6 +114,9 @@ bool readShaderMaterial(types::EgoReader& in, ShaderMaterial& shader, RenderDefi
         shader.effect.resize(shader.effect.size() - 3);
     }
     auto count = in.shortFlags();
+    if (count > 0) {
+        shader.parameters.reserve(count);
+    }
     for (int i = 0; i < count && !in.failed(); ++i) {
         auto name = in.string();
         switch (static_cast<ShaderParamType>(in.shortFlags(kParameterTypes))) {

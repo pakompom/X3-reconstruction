@@ -183,7 +183,8 @@ struct ShaderParameter {
     ShaderParamType type{};
     Word integer{};
     std::array<float, 4> values{};
-    std::array<Word, 16> matrix{};
+    // Only matrix parameters need the 4x4 storage used by D3D9.
+    std::vector<Word> matrix;
     std::string text;
 };
 
