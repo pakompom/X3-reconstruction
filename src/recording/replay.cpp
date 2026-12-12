@@ -43,8 +43,18 @@ template <class T> Word runtimeId(const system::HashTable<T>& table, int recorde
 // RSCE in B3D_ReplayFrame. Linux 0x0806d790 | Windows 0x0048fa90
 void Recorder::State::replayScene(Word id, unsigned mask) {
     if (mask & RecordFlag::Erased) {
-        // ORIGINAL_BUG: Scene deletion removes the matching INSTANCE snapshot. The scene lives to replay exit.
-        instances.remove(id);
+        if (auto removed = scenes.remove(id)) {
+            if (auto* scene = data.graph.findScene(removed->runtimeId)) {
+                // Instances and cameras have their own removal records and ID spaces.
+                while (!scene->instances.empty()) {
+                    data.graph.detach(*scene->instances.front());
+                }
+                while (!scene->cameras.empty()) {
+                    data.graph.detach(*scene->cameras.front());
+                }
+                data.graph.destroy(*scene);
+            }
+        }
         return;
     }
     auto& state = entry(scenes, id);
