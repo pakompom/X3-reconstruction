@@ -40,19 +40,12 @@ void SoundSystem::setVoiceVolume(std::int16_t volume) {
 
 // Linux 0x0809cb50 | Windows inlined in 0x004b8810
 bool SoundSystem::setEffectsVolume(std::int16_t volume) {
-    // ORIGINAL_BUG: Disabling music also blocks changes to the effects and master volumes.
-    if (settings_.deviceFlags & DeviceFlag::NoMusic) {
-        return false;
-    }
     volumes_.effectsVolume = volume;
     return true;
 }
 
 // Linux 0x0809cb80 | Windows 0x004b85c0
 bool SoundSystem::setMasterVolume(std::int16_t volume) {
-    if (settings_.deviceFlags & DeviceFlag::NoMusic) {
-        return false;
-    }
     volumes_.masterVolume = volume;
     if (settings_.deviceFlags & DeviceFlag::EffectsEnabled) {
         output_.setMasterVolume(volume);

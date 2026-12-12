@@ -59,8 +59,7 @@ story::NativeResult dispatchSoundCommand(SoundSystem& sound, const story::Progra
     case story::SFX_SetMasterVolume:
         return story::nativeReturn(sound.setMasterVolume(shortId));
     case story::SFX_GetMasterVolume:
-        return story::nativeReturn(sound.deviceFlags() & DeviceFlag::NoMusic ? 0
-                                                                             : sound.volumes().masterVolume);
+        return story::nativeReturn(sound.volumes().masterVolume);
     case story::SFX_GetSampleDuration:
         return story::nativeReturn(sound.duration(id));
     case story::SFX_SetChannelInfo:
