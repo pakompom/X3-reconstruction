@@ -211,8 +211,6 @@ template <class T> void releaseRecords(std::vector<T>& records) {
     std::vector<T>().swap(records);
 }
 
-template <class T> void releaseRecords(const std::vector<T>&) {}
-
 // SB_GetRequiredFrameDepth. Linux 0x080a4710 | Windows 0x004beb40
 std::size_t requiredDepth(const Runtime& vm, const Task& task) {
     std::size_t depth = 0;
@@ -591,16 +589,8 @@ save::StoryState Runtime::captureState(std::vector<ArrayRef>* liveArrays) {
     return out;
 }
 
-bool Runtime::restoreState(const save::StoryState& state, const RestoredCompletion& externalReply) {
-    return restoreStateImpl(state, externalReply);
-}
-
-bool Runtime::restoreState(save::StoryState&& state, const RestoredCompletion& externalReply) {
-    return restoreStateImpl(state, externalReply);
-}
-
 // SB_LoadGame, following the location load and version-4 STOR read. Linux 0x080a2cd0 | Windows 0x004bd050
-template <class State> bool Runtime::restoreStateImpl(State& state, const RestoredCompletion& externalReply) {
+bool Runtime::restoreState(save::StoryState state, const RestoredCompletion& externalReply) {
     Runtime next(program(), false);
     Activation restoreHeap(next);
     {

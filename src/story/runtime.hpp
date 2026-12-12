@@ -615,8 +615,8 @@ public:
     void unloadProgram();
     save::StoryState saveState();
     bool writeState(save::Writer& out);
-    bool restoreState(const save::StoryState& state, const RestoredCompletion& externalReply = {});
-    bool restoreState(save::StoryState&& state, const RestoredCompletion& externalReply = {});
+    // Move a decoded slot in to release its sections during restore. Lvalues keep a reusable snapshot.
+    bool restoreState(save::StoryState state, const RestoredCompletion& externalReply = {});
 
     TaskHandle start(ClassId object, std::string_view method, std::span<const Value> args = {},
                      Completion onCompletion = {}, TaskCaller caller = {},
@@ -687,7 +687,6 @@ private:
     std::function<void(std::string_view)> report_;
     Runtime(const Program& program, bool publishMemory);
     save::StoryState captureState(std::vector<ArrayRef>* liveArrays);
-    template <class State> bool restoreStateImpl(State& state, const RestoredCompletion& externalReply);
     bool objectHasClass(const Class* type, ClassId wanted) const;
     bool transferredProgram_ = false;
     friend Value copyHeapValue(const Value&);
