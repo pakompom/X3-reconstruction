@@ -333,8 +333,8 @@ bool ResourceCatalog::readBodyDummies(types::EgoReader* file) {
 
 // Linux 0x08065150 | Windows 0x00487c50
 bool ResourceCatalog::readDynamic(save::Reader& in, const std::function<bool()>& validate) {
-    // A replay can fail to open while a live scene still uses the current catalog.
-    // Read through the first frame header before replacing either set of names.
+    // ORIGINAL_DEVIATION: Retail replaces each list as it reads it. Keep both live lists
+    // intact until the names and, on replay startup, the first frame header are valid.
     using Names = std::vector<CatalogFilename>;
     Names bodies, cuts;
     auto read = [&](Names& names, std::size_t maximum) {
@@ -405,6 +405,8 @@ bool ResourceCatalog::writeDynamic(save::Writer& out) const {
     }
     out.u32(static_cast<std::uint32_t>(dynamicCutCount()));
     for (std::size_t i = kBaseCuts; i < cuts_.size(); ++i) {
+        // ORIGINAL_DEVIATION: Retail writes four zeros for an empty cut name. Write the
+        // single length byte the reader consumes so the next record stays aligned.
         out.assetName(cuts_[i].filename.view());
     }
     return out.good();

@@ -43,6 +43,8 @@ template <class T> Word runtimeId(const system::HashTable<T>& table, int recorde
 // RSCE in B3D_ReplayFrame. Linux 0x0806d790 | Windows 0x0048fa90
 void Recorder::State::replayScene(Word id, unsigned mask) {
     if (mask & RecordFlag::Erased) {
+        // ORIGINAL_DEVIATION: Retail drops the same-numbered instance snapshot and
+        // leaves the scene alive. RSCE deletes only the scene.
         if (auto removed = scenes.remove(id)) {
             if (auto* scene = data.graph.findScene(removed->runtimeId)) {
                 // Instances and cameras have their own removal records and ID spaces.

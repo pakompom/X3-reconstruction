@@ -79,6 +79,8 @@ int CL_RunGameWithExceptionHandler(int argc, char** argv) {
         // X_InitGeneral seeds the process-wide generator after scanning arguments. Linux 0x080cb1a0 | Windows 0x0050ab74
         const auto randomSeed = static_cast<std::uint32_t>(std::time(nullptr));
         client::CL_ParseGameArguments(args, options, settings);
+        // ORIGINAL_DEVIATION: Skip the Windows startup check for 256 MiB of free RAM plus
+        // page file space. Handle allocation failures when resources are requested.
         steam::GameStats steam;
         if (!steam.Steam_Init()) {
             return 0;

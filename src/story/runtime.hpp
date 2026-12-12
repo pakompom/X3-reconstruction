@@ -42,6 +42,8 @@ struct ObjectIdentity {
 
     ~ObjectIdentity() {
         if (deletedMemory) {
+            // ORIGINAL_DEVIATION: Retail debits class data on deferred deletion. Keep
+            // the header in the same SE_MemStatistics row as its allocation.
             deletedMemory->release(AllocationClass::ObjectData, kInstanceHeaderBytes);
         }
     }

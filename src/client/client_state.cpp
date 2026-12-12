@@ -76,6 +76,8 @@ void Benchmark::start(int id, int gameTime, std::uint32_t& profilingFlags) {
     active = true;
     frameCount = 0;
     scene = id;
+    // ORIGINAL_DEVIATION: Retail clears the sample just after computing the average at stop.
+    // Reset it here so the report keeps the completed scene's average and range.
     samples[scene] = {};
     profilingFlags |= system::ProfilingFlag::BenchmarkSceneActive;
 }

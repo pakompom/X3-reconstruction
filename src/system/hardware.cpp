@@ -114,6 +114,8 @@ void SystemState::S_ResetVideoDefaultsFromHardware() {
 // Physical memory, CPU description, DirectX and OS queries. Windows 0x004d5120,
 // 0x004d5440, 0x004d5560, 0x004d5680. Display description and driver 0x004d4e80, 0x004d4fd0.
 void SystemState::S_SetHardwareRequirements() {
+    // ORIGINAL_DEVIATION: Retail Windows aborts startup if DxDiag is unavailable.
+    // Keep hardware descriptions optional and fall back to the system RAM query.
     DxDiag dx;
     auto system = child(dx.root.value, L"DxDiag_SystemInfo");
     const int ram = decimalProperty(system.value, L"szPhysicalMemoryEnglish");

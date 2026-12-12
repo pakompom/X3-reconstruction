@@ -233,6 +233,7 @@ bool SystemState::S_SaveRegistrySettings(const std::filesystem::path&) {
     number("VideoLowerAQCFPS", DWORD(lowFpsTarget));
     number("VideoUpperAQCFPS", DWORD(highFpsTarget));
     number("GameState", gameState);
+    // ORIGINAL_DEVIATION: Retail omits the REG_SZ terminator for DefaultProfile.
     string("DefaultProfile", defaultProfile);
     number("GameStarts", availableStartModes);
     RegCloseKey(key);

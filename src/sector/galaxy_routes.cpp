@@ -27,6 +27,8 @@ bool inside(SectorCoord s) {
     return s.x >= 0 && s.x < GalaxyRoutes::kWidth && s.y >= 0 && s.y < GalaxyRoutes::kHeight;
 }
 
+// ORIGINAL_DEVIATION: Treat out-of-range destinations in saves as disconnected.
+// Preserve the stored IDs, but never follow slot 6 into the sector owner field.
 bool validGate(int slot) {
     return slot >= 0 && slot < GalaxyRoutes::kGateCount;
 }

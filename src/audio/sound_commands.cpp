@@ -30,7 +30,8 @@ story::NativeResult dispatchSoundCommand(SoundSystem& sound, const story::Progra
     }
 
     // SFX_LoadMOD. TC 0x0049c300, AP 0x0049bc10, FL 0x004b8170.
-    // Retail reports a slot but never assigns a handle, so slot 1 stays free.
+    // ORIGINAL_BUG: Retail reports a slot but never assigns a handle, so slot 1 stays free.
+    // ORIGINAL_DEVIATION: Skip the filename copy that retail leaks on slot reuse.
     case story::SFX_LoadMOD: {
         if (args.empty() || !story::stringValue(program, args.front()) ||
             (sound.deviceFlags() & DeviceFlag::NoMusic)) {
@@ -59,6 +60,7 @@ story::NativeResult dispatchSoundCommand(SoundSystem& sound, const story::Progra
     case story::SFX_SetMasterVolume:
         return story::nativeReturn(sound.setMasterVolume(shortId));
     case story::SFX_GetMasterVolume:
+        // ORIGINAL_DEVIATION: Under NoMusic, retail reports zero to Story. Return the master setting.
         return story::nativeReturn(sound.volumes().masterVolume);
     case story::SFX_GetSampleDuration:
         return story::nativeReturn(sound.duration(id));

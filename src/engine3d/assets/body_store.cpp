@@ -61,7 +61,8 @@ bool BodyStore::canLoad(Word id) {
 
 // Linux 0x0807bb90, 0x0807ee20 | Windows 0x0049b320, 0x0049e000 (append to loaded body list)
 ModelBody* BodyStore::install(ModelBody&& body) {
-    // Apply the shared material after text export, once for all users of the coarsest LOD.
+    // ORIGINAL_BEHAVIOR: Retail forces material 1157 on the coarsest LOD at every lookup.
+    // Apply it once here, after any text-to-binary export, since all users share the mesh.
     constexpr Word kLegacyLodMaterial = 1157;
     if (!(body.flags & ModelBody::LocalMaterials) && body.meshes.size() > 3 && body.materials.size() > 1) {
         for (auto& part : body.meshes.back().parts) {

@@ -496,6 +496,8 @@ std::string formatTemporaryAssetString(const Program& program, std::string_view 
     bool formatsValues = false;
     auto text = formatAssetString(program, format, values, 0, &formatsValues);
     auto buffer = temporaryText(text.size() + 1);
+    // ORIGINAL_DEVIATION: Reuse the first result for ordinary conversions. Keep both
+    // retail passes for %a because each can consume Story string IDs.
     if (formatsValues) {
         return formatAssetString(program, format, values);
     }
@@ -578,8 +580,8 @@ std::optional<NativeResult> dispatchAssetCommand(const Program& program, const v
         }
         bool formatsValues = false;
         auto measured = formatAssetString(program, pattern, values, deferredZeros, &formatsValues);
-        // %a consumes saved Story string IDs on both passes. Embedded zeros count toward
-        // the allocation size even though only the prefix is visible to Story.
+        // ORIGINAL_DEVIATION: Reuse the measured string for ordinary formats. Keep both
+        // passes when %a consumes saved string IDs or an embedded NUL hides allocated bytes.
         if (!formatsValues && measured.find('\0') == measured.npos) {
             return nativeReturn(makeString(std::move(measured)));
         }

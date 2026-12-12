@@ -9,7 +9,9 @@ namespace x3::video {
 namespace VideoFlag = system::VideoFlag;
 
 void InputState::pushKey(KeyEvent event) {
-    // Drop the oldest unread key on overflow. Window messages have one extra slot.
+    // ORIGINAL_DEVIATION: Retail mistakes a full queue for an empty one. Windows also reads
+    // four slots sequentially while DirectInput writes three. Use one ring and count unread
+    // keys separately, dropping the oldest only when the input source exceeds its limit.
     pending_ = std::min(pending_ + 1, event.windowMessage ? 4u : 3u);
     write_ = (write_ + 1) % keys_.size();
     keys_[write_] = std::move(event);

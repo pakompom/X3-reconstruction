@@ -140,7 +140,7 @@ void Game::CL_InitGame(const LaunchOptions& options) {
     if (openAudio) {
         openAudio();
     }
-    // Keep the two clock updates that surrounded the original memory-fill benchmark.
+    // ORIGINAL_DEVIATION: Skip the unused memory-fill benchmark but keep both clock updates.
     clock.S_AdvanceGameFrameTimer();
     clock.S_AdvanceGameFrameTimer();
     if (!sound.SFX_Init()) {

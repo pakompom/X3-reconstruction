@@ -53,6 +53,8 @@ public:
         return text_ ? std::string_view(text_) : std::string_view{};
     }
 
+    // ORIGINAL_DEVIATION: Release the old name and its charge even where retail
+    // overwrites the pointer directly, such as when reloading catalog filenames.
     void overwrite(std::string_view name, bool allocateEmpty = false) {
         *this = GameString(name, allocateEmpty);
     }

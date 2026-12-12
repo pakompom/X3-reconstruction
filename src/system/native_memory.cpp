@@ -168,6 +168,8 @@ void* allocateMemory(std::size_t size, std::uint32_t flags) {
             return nullptr;
         }
     }
+    // ORIGINAL_DEVIATION: [port] Retail Linux counts heap padding on allocation but leaves
+    // it in the total after free. Use the requested size on both paths, as Windows does.
     if (!(flags & kExternalMemory)) {
         accountRepresentedAllocation(flags >> 24, std::uint32_t(size));
     }
@@ -216,6 +218,8 @@ void* reallocateMemory(void* p, std::size_t size, std::size_t oldSize, std::uint
             return nullptr;
         }
     }
+    // ORIGINAL_DEVIATION: Retail counts external resize deltas in class 15 even though
+    // external allocations and frees are excluded from the total.
     if (!(flags & kExternalMemory)) {
         accountRepresentedAllocation(flags >> 24, std::uint32_t(size - oldSize));
     }
@@ -237,7 +241,8 @@ void freeMemory(void* p, std::size_t size, std::uint32_t flags) {
         VirtualFree(p, size, MEM_DECOMMIT);
 #endif
     } else {
-        // The mapping spans the full reservation even after all committed bytes were released.
+        // ORIGINAL_DEVIATION: [port] Windows skips accounting on MEM_RELEASE. Linux can
+        // subtract decommitted bytes twice. Unmap the full extent and debit only live bytes.
         auto& m = manager();
         std::lock_guard lock(m.mutex);
         auto mapping = m.mappings.find(p);

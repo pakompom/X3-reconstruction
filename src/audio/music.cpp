@@ -40,6 +40,8 @@ void SoundSystem::setVoiceVolume(std::int16_t volume) {
 
 // Linux 0x0809cb50 | Windows inlined in 0x004b8810
 bool SoundSystem::setEffectsVolume(std::int16_t volume) {
+    // ORIGINAL_DEVIATION: Retail rejects both effects and master volume changes under NoMusic.
+    // Keep both controls usable when only the music is disabled.
     volumes_.effectsVolume = volume;
     return true;
 }

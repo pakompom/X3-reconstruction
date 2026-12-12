@@ -122,6 +122,7 @@ void finish(HWND dialog, system::SystemState& s, bool accepted) {
             if (accepted && i == selected) {
                 std::memcpy(s.joystickGuid.data(), guid, sizeof(GUID));
             }
+            // ORIGINAL_DEVIATION: Free the controller GUIDs that retail leaks on Cancel.
             system::freeMemory(guid, sizeof(GUID), 0);
             SendMessageA(combo, CB_SETITEMDATA, i, 0);
         }

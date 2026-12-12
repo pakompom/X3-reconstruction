@@ -178,6 +178,8 @@ void populateMultisampling(HWND dialog, const Context& ui) {
     }
     addLabels(dialog, Samples, ui, 11000, count);
     auto n = ui.settings.antialias;
+    // ORIGINAL_DEVIATION: Retail accepts index == count in both level lists, leaving no selection.
+    // Fall back to an available level for multisampling and filtering.
     if (count) {
         select(dialog, Samples, n < 0 || n >= count ? 0 : n);
     }
@@ -305,6 +307,8 @@ INT_PTR CALLBACK Win_GraphicsSettingsDialogProc(HWND dialog, UINT message, WPARA
     switch (LOWORD(param)) {
     case Adapter:
         if (HIWORD(param) == CBN_SELCHANGE) {
+            // ORIGINAL_DEVIATION: Retail refreshes only resolutions. Rebuild the sample and
+            // filter lists too, since the new adapter can support different levels.
             readLevels(dialog, ui.settings);
             populateAdapterOptions(dialog, ui);
         }

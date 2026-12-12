@@ -399,6 +399,8 @@ std::optional<NativeResult> SectorWorld::dispatchActors(std::uint16_t code, std:
 
     case story::SA_DumpSectorScene:
     case story::SA_CheckDistances:
+        // ORIGINAL_DEVIATION: Keep both stub replies but omit the Linux dump completion
+        // message and the undefined-call warning for SA_CheckDistances.
         break;
 
     case story::SA_StopObject:

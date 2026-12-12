@@ -72,6 +72,8 @@ void SectorWorld::initializeAppearance(SectorObject& object, int flags, int soun
             buildBulletCollision(node, {b.hitBox[0], b.hitBox[1], object.bullet.longitudinalScale}, 0,
                                  !(b.flags & Bullet::Beam) && (b.flags & Bullet::Zigzag));
         }
+        // ORIGINAL_BEHAVIOR: Retail also computes the Bullet bit for spaceflies,
+        // but only applies these flags to bullet instances.
         node.flags2 |= InstanceFlag2::Bullet | InstanceFlag2::UseSceneBuffer;
     }
     node.flags |= flags;

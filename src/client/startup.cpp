@@ -115,7 +115,8 @@ void X_InitGeneralArguments(Arguments args, system::SystemState& s, LaunchOption
         } else if (key == "-fontscale") {
             s.interfaceScale = number();
         } else if (key == "-generaterdf") {
-            // Story can read this flag even without the Xbox mastering exporter.
+            // ORIGINAL_DEVIATION: Keep the flag visible to Story. Skip the Xbox exporter,
+            // which writes to a fixed mastering directory on drive F.
             s.profilingFlags |= system::ProfilingFlag::GenerateTextureResources;
         } else if (key == "-convertbodies") {
             s.profilingFlags |= system::ProfilingFlag::ConvertBodies;

@@ -149,6 +149,8 @@ bool saveSlot(const fs::path& directory, int slot, const SaveTitle& title, GameS
     out.u32(state.language);
     out.u32(state.systemTimer);
     writeScheduled(out, state.timers);
+    // ORIGINAL_DEVIATION: Retail ignores instrument and sound write failures.
+    // Abort on either failure. The loader expects the sound section even when muted.
     if (!host.writeStoryState(out, state.story) || !writeSceneState(out, state.scene, state.catalog, host) ||
         !writeMovies(out, state.movies) || !writeGalaxy(out, state.galaxy) ||
         !writeSectors(out, state.sectors, host) ||

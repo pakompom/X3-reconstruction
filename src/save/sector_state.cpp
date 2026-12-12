@@ -315,7 +315,8 @@ bool writeSectors(Writer& out, SectorState& state, SectorSaveHost& host) {
     for (auto& object : state.objects) {
         out.cookie("SOBJ");
         out.u32(object.id);
-        // ORIGINAL_DEVIATION: Abort on incomplete records before publishing the slot.
+        // ORIGINAL_DEVIATION: Retail ignores O_Save and ST_SaveTake failures. A missing
+        // object or path can leave the stream error-free but the save unreadable.
         if (!objectFields(io, object)) {
             return false;
         }

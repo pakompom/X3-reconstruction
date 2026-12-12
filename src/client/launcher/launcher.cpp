@@ -122,7 +122,8 @@ INT_PTR CALLBACK Win_LauncherDialogProc(HWND dialog, UINT message, WPARAM param,
             EndDialog(dialog, 0);
             break;
         case 1197: {
-            // Opening the graphics dialog and restoring defaults can both change the video mode.
+            // ORIGINAL_DEVIATION: Retail Reset changes live settings even if the player cancels.
+            // Apply all graphics changes, including defaults, only on OK.
             auto settings = ui.settings;
             Context draft{settings, ui.texts, ui.assets, ui.userDirectory, ui.video, ui.systemTimer};
             if (DialogBoxParamA(GetModuleHandleA(nullptr), MAKEINTRESOURCEA(IDD_GRAPHICS), dialog,

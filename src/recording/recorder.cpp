@@ -66,6 +66,8 @@ bool Recorder::B3D_InitRecording(std::string_view name) {
     state.cutCount = state.data.models.dynamicCutCount();
     out.cookie("RFRA");
     out.u32(state.realTime);
+    // ORIGINAL_DEVIATION: Retail sets the recording flag before writing the header.
+    // On failure close the file and leave recording disabled so the caller can retry.
     if (!out.good()) {
         state.close();
         return false;
@@ -107,6 +109,8 @@ bool Recorder::B3D_ReplayRecording(std::string_view name, int priority, int xmin
         firstTime = static_cast<Word>(in.u32());
         return in.good();
     };
+    // ORIGINAL_DEVIATION: Retail leaves replay enabled after a bad header and keeps
+    // the file open on catalog failure. Enter replay only after reading the first timestamp.
     if (!in.cookie("RECO") || in.bytes(8).size() != 8 || !in.cookie("RNAM") ||
         !state.data.models.readDynamic(in, firstFrame)) {
         state.close();
@@ -115,7 +119,8 @@ bool Recorder::B3D_ReplayRecording(std::string_view name, int priority, int xmin
     state.priority = priority;
     state.viewport = {ymin, ymax, xmin, xmax};
     state.data.graph.flags |= SceneGraphFlag::Replay;
-    // RFRA stores real time. Anchor the first frame and all later offsets to game time.
+    // ORIGINAL_BEHAVIOR: RFRA stores real time. Anchor the first frame to game time
+    // and apply the same offset to subsequent timestamps.
     state.timeOffset = sub(state.gameTime, firstTime);
     state.nextFrame = state.gameTime;
     return true;

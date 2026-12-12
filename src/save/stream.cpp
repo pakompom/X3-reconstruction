@@ -128,7 +128,8 @@ bool Writer::text(std::string_view value, std::uint32_t maximum) {
     return good();
 }
 
-// Catalog and static texture names have a one-byte length, including empty slots.
+// ORIGINAL_DEVIATION: Retail wraps catalog and static texture name lengths to one byte.
+// Reject names over 255 bytes so loading cannot silently resolve a different asset.
 void Writer::assetName(std::string_view name) {
     u8(static_cast<std::uint8_t>(checkedSize(name.size(), UINT8_MAX)));
     cookie(name);

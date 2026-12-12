@@ -138,6 +138,7 @@ std::string writeBenchmarkResults(const Benchmark& benchmark, const system::Syst
     }
     auto path = directory / name;
     std::ofstream file(path);
+    // ORIGINAL_DEVIATION: Retail FL still labels the report as Albion Prelude.
     const char* title = gameProfile().title;
     file << "--------------------------\n   " << title
          << "\n--------------------------\nGame Version: " << s.versionText << "\n\nOperating System:\t"
@@ -160,6 +161,8 @@ std::string writeBenchmarkResults(const Benchmark& benchmark, const system::Syst
     constexpr const char* kScenes[]{"Trade", "Fight", "Build", "Think"};
     double sum = 0;
     unsigned count = 0;
+    // ORIGINAL_DEVIATION: Retail stops at the first missing scene and prints NaN for an empty run.
+    // Include later scenes and report gaps explicitly.
     for (int i = 0; i < int(std::size(kScenes)); ++i) {
         const char* scene = kScenes[i];
         auto sample = benchmark.samples.find(i);

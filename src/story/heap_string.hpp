@@ -77,7 +77,8 @@ struct HeapString : HeapEntry {
     std::string text;
 
 private:
-    // The formatter may truncate at an embedded NUL after the allocation was charged.
+    // ORIGINAL_DEVIATION: Debit the full allocation even if formatting truncates the
+    // string at an embedded NUL. Using strlen leaves the suffix charged to Story.
     std::uint32_t trackedBytes_{};
 
     void releaseText() {

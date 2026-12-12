@@ -275,8 +275,8 @@ std::optional<NativeResult> Diagnostics::dispatch(Runtime& vm, const vfs::AssetS
         if (!formatText) {
             break;
         }
-        // ORIGINAL_BEHAVIOR: [port] Windows still formats the message twice and
-        // charges temporary memory even though it omits the output call.
+        // ORIGINAL_BEHAVIOR: [port] Windows still formats the message and charges
+        // temporary memory even though it omits the output call.
         auto message = formatTemporaryAssetString(p, *formatText, args.subspan(format + 1));
         // Both retail log calls pass the formatted buffer through %s.
         if (auto end = message.find('\0'); end != message.npos) {
@@ -333,6 +333,7 @@ std::optional<NativeResult> Diagnostics::dispatch(Runtime& vm, const vfs::AssetS
 #endif
         break;
     case SE_DumpValues:
+        // ORIGINAL_DEVIATION: [port] Omit the Linux trace about disabled debug output.
         break;
 
     case SE_AllocatedMem:
