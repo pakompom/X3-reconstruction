@@ -59,7 +59,7 @@ struct SettingsKey {
         if (terminateLast && limit) {
             buffer[limit - 1] = 0;
         }
-        if (limit > 1) {
+        if (limit > 1 || buffer[0]) {
             out = buffer;
         }
         return true;
@@ -75,22 +75,8 @@ struct SettingsKey {
     }
 };
 
-// Win_LoadCaptureFolder. Windows 0x004d7d20 | Linux S_LoadConfigFile 0x08167d80
-bool loadCaptureFolder(SystemState& s) {
-    SettingsKey key;
-    if (!key.handle) {
-        return false;
-    }
-    key.string("CaptureFolder", s.captureDirectory, 500);
-    return true;
-}
-
 // Win_LoadVideoRegistrySettings. Windows 0x004d7930 | Linux S_LoadConfigFile 0x08167d80
-bool loadVideoSettings(SystemState& s) {
-    SettingsKey key;
-    if (!key.handle) {
-        return false;
-    }
+bool loadVideoSettings(SystemState& s, const SettingsKey& key) {
     bool valid = key.number("VideoWidth", s.width);
     valid &= key.number("VideoHeight", s.height);
 #ifdef X3_D3D9
@@ -104,8 +90,7 @@ bool loadVideoSettings(SystemState& s) {
         valid = false;
     }
 #endif
-    // TC 0x004b7580 has no view-distance setting. Rejecting that profile also
-    // skips the game starts, input, mods and audio settings that follow.
+    // TC 0x004b7580 has no view-distance setting.
     if (gameEdition() != GameEdition::TC) {
         valid &= key.number("VideoViewDistance", s.viewDistance);
     }
@@ -127,19 +112,21 @@ bool loadVideoSettings(SystemState& s) {
 
 // Windows 0x004d7df0 | Linux 0x08160220
 bool SystemState::S_LoadRegistrySettings(const std::filesystem::path&) {
-    if (!loadCaptureFolder(*this) || !loadVideoSettings(*this)) {
-        return false;
-    }
     SettingsKey key;
     if (!key.handle) {
         return false;
     }
+    key.string("CaptureFolder", captureDirectory, 500);
+    // ORIGINAL_DEVIATION: A partial video profile must not cause unrelated settings
+    // to be overwritten with defaults on the next save.
+    const bool videoComplete = loadVideoSettings(*this, key);
     key.number("InputFlags", ioRequirements);
     key.guid("InputJoyGUID", joystickGuid);
     key.number("InputFFGain", forceFeedbackGain);
     key.number("InputJoyDeadzone", joyDeadzone);
     key.number("InputJoySensitivity", joySensitivity);
-    key.string("DefaultProfile", defaultProfile, 100);
+    // Allow a terminator after the 100 bytes accepted from older unterminated values.
+    key.string("DefaultProfile", defaultProfile, 101);
     key.number("LogoPictureNum", playerLogoNumber);
     key.string("LogoPictureName", playerLogo, 99);
     std::string mods;
@@ -173,7 +160,7 @@ bool SystemState::S_LoadRegistrySettings(const std::filesystem::path&) {
     key.number("VideoUpperAQCFPS", highFpsTarget);
     key.number("GameState", gameState);
     key.number("GameStarts", availableStartModes);
-    return true;
+    return videoComplete;
 }
 
 // S_SaveRegistrySettings. Windows 0x004d8450 | Linux 0x081605e0
@@ -246,8 +233,7 @@ bool SystemState::S_SaveRegistrySettings(const std::filesystem::path&) {
     number("VideoLowerAQCFPS", DWORD(lowFpsTarget));
     number("VideoUpperAQCFPS", DWORD(highFpsTarget));
     number("GameState", gameState);
-    // ORIGINAL_BUG: DefaultProfile is written as REG_SZ without a terminating NUL.
-    put("DefaultProfile", REG_SZ, defaultProfile.c_str(), DWORD(defaultProfile.size()));
+    string("DefaultProfile", defaultProfile);
     number("GameStarts", availableStartModes);
     RegCloseKey(key);
     return success;
