@@ -3,6 +3,7 @@
 #include "resources.h"
 
 #include <string>
+#include <utility>
 #include <xinput.h>
 
 namespace x3::client::launcher {
@@ -120,10 +121,16 @@ INT_PTR CALLBACK Win_LauncherDialogProc(HWND dialog, UINT message, WPARAM param,
         case IDCANCEL:
             EndDialog(dialog, 0);
             break;
-        case 1197:
-            page = IDD_GRAPHICS;
-            proc = Win_GraphicsSettingsDialogProc;
+        case 1197: {
+            // Opening the graphics dialog and restoring defaults can both change the video mode.
+            auto settings = ui.settings;
+            Context draft{settings, ui.texts, ui.assets, ui.userDirectory, ui.video, ui.systemTimer};
+            if (DialogBoxParamA(GetModuleHandleA(nullptr), MAKEINTRESOURCEA(IDD_GRAPHICS), dialog,
+                                Win_GraphicsSettingsDialogProc, reinterpret_cast<LPARAM>(&draft)) == IDOK) {
+                ui.settings = std::move(settings);
+            }
             break;
+        }
         case 1199:
             page = IDD_CONTROLLER;
             proc = Win_ControllerDialogProc;

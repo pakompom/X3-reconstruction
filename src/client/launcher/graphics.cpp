@@ -2,6 +2,7 @@
 #include "resources.h"
 #include "video/win32/win_video_mode.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace x3::client::launcher {
@@ -149,9 +150,10 @@ void checkShaderOptions(HWND dialog, const system::SystemState& s) {
     check(dialog, Glow, high && (s.renderFlags2 & RenderFlag2::GlowFilter));
 }
 
-void checkMultisampling(HWND dialog, const system::SystemState& s, bool fullscreen) {
-    enable(dialog, Antialias, fullscreen);
-    bool active = fullscreen && (s.renderFlags & RenderFlag::Antialiasing);
+void checkMultisampling(HWND dialog, const system::SystemState& s) {
+    bool available = selection(dialog, WindowMode) == 0 && selection(dialog, Samples) != CB_ERR;
+    enable(dialog, Antialias, available);
+    bool active = available && (s.renderFlags & RenderFlag::Antialiasing);
     check(dialog, Antialias, active);
     enable(dialog, Samples, active);
 }
@@ -176,8 +178,10 @@ void populateMultisampling(HWND dialog, const Context& ui) {
     }
     addLabels(dialog, Samples, ui, 11000, count);
     auto n = ui.settings.antialias;
-    // ORIGINAL_BUG: An index equal to count passes validation and leaves the combo unselected.
-    select(dialog, Samples, n < 0 || n > count ? 0 : n);
+    if (count) {
+        select(dialog, Samples, n < 0 || n >= count ? 0 : n);
+    }
+    checkMultisampling(dialog, ui.settings);
 }
 
 // Win_PopulateTextureFilterCombo. Windows 0x004fa770 | Linux has no corresponding dialog.
@@ -202,7 +206,19 @@ void populateFiltering(HWND dialog, const Context& ui) {
     }
     addLabels(dialog, FilteringLevel, ui, 12000, count);
     int n = ui.settings.anisotropic;
-    select(dialog, FilteringLevel, n < 0 || n > count ? 1 : n);
+    if (count) {
+        select(dialog, FilteringLevel, n < 0 || n >= count ? std::min(1, count - 1) : n);
+    }
+    bool active = count && (ui.settings.renderFlags2 & RenderFlag2::AnisotropicFiltering);
+    enable(dialog, Anisotropic, count != 0);
+    check(dialog, Anisotropic, active);
+    enable(dialog, FilteringLevel, active);
+}
+
+void populateAdapterOptions(HWND dialog, const Context& ui) {
+    populateResolutions(dialog, ui);
+    populateMultisampling(dialog, ui);
+    populateFiltering(dialog, ui);
 }
 
 void refresh(HWND dialog, Context& ui, bool reset) {
@@ -211,31 +227,22 @@ void refresh(HWND dialog, Context& ui, bool reset) {
         s.S_ResetVideoDefaultsFromHardware();
         video::S_ApplyDefault3DSettings(s, ui.video);
     }
-    if (!reset) {
-        populateWindowModes(dialog, ui);
-    }
-    checkMultisampling(dialog, s,
-                       reset ? !(s.videoFlags & VideoFlag::Windowed) : selection(dialog, WindowMode) == 0);
-    bool filtering = (s.renderFlags2 & RenderFlag2::AnisotropicFiltering) != 0;
-    if (reset) {
-        auto* a = selectedAdapter(dialog, ui);
-        filtering = filtering && a && (a->caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC);
-        if (!filtering) {
-            s.renderFlags2 &= ~RenderFlag2::AnisotropicFiltering;
-        }
-    }
-    check(dialog, Anisotropic, filtering);
-    enable(dialog, FilteringLevel, filtering);
+    populateWindowModes(dialog, ui);
     populateQuality(dialog, ui);
     checkShaderOptions(dialog, s);
     check(dialog, VertexOptimizations, (s.renderFlags2 & RenderFlag2::DisableVertexSizeOptimizations) != 0);
     check(dialog, ManualCodecs, (s.renderFlags2 & RenderFlag2::DisableManualCodecControl) != 0);
     populateAdapters(dialog, ui);
-    if (selection(dialog, Adapter) != CB_ERR) {
-        populateResolutions(dialog, ui);
+    populateAdapterOptions(dialog, ui);
+}
+
+void readLevels(HWND dialog, system::SystemState& s) {
+    if (int n = selection(dialog, Samples); n != CB_ERR) {
+        s.antialias = n;
     }
-    populateMultisampling(dialog, ui);
-    populateFiltering(dialog, ui);
+    if (int n = selection(dialog, FilteringLevel); n != CB_ERR) {
+        s.anisotropic = n;
+    }
 }
 
 void apply(HWND dialog, Context& ui) {
@@ -249,8 +256,7 @@ void apply(HWND dialog, Context& ui) {
     setFlag(s.renderFlags, RenderFlag::AutomaticQualityControl, s.viewDistance <= 0);
     s.textureQuality = selection(dialog, TextureQuality);
     s.shaderQuality = selection(dialog, ShaderQuality);
-    s.antialias = selection(dialog, Samples);
-    s.anisotropic = selection(dialog, FilteringLevel);
+    readLevels(dialog, s);
     int window = selection(dialog, WindowMode);
     if (window >= 0 && window <= 2) {
         setFlag(s.videoFlags, VideoFlag::Windowed, window != 0);
@@ -298,16 +304,15 @@ INT_PTR CALLBACK Win_GraphicsSettingsDialogProc(HWND dialog, UINT message, WPARA
     auto& ui = context(dialog);
     switch (LOWORD(param)) {
     case Adapter:
-        // ORIGINAL_BUG: Changing adapter here only rebuilds the resolutions. The AA and AF lists retain their old caps.
         if (HIWORD(param) == CBN_SELCHANGE) {
-            populateResolutions(dialog, ui);
+            readLevels(dialog, ui.settings);
+            populateAdapterOptions(dialog, ui);
         }
         break;
     case WindowMode:
         if (HIWORD(param) == CBN_SELCHANGE) {
-            populateAdapters(dialog, ui);
             populateResolutions(dialog, ui);
-            checkMultisampling(dialog, ui.settings, selection(dialog, WindowMode) == 0);
+            checkMultisampling(dialog, ui.settings);
         }
         break;
     case ShaderQuality:
@@ -316,13 +321,14 @@ INT_PTR CALLBACK Win_GraphicsSettingsDialogProc(HWND dialog, UINT message, WPARA
         }
         break;
     case Antialias:
+        setFlag(ui.settings.renderFlags, RenderFlag::Antialiasing, checked(dialog, Antialias));
         enable(dialog, Samples, checked(dialog, Antialias));
         break;
     case Anisotropic:
+        setFlag(ui.settings.renderFlags2, RenderFlag2::AnisotropicFiltering, checked(dialog, Anisotropic));
         enable(dialog, FilteringLevel, checked(dialog, Anisotropic));
         break;
     case Defaults:
-        // ORIGINAL_BUG: Reset modifies live settings immediately. Cancel later closes the dialog with those defaults intact.
         refresh(dialog, ui, true);
         break;
     case IDOK:
