@@ -250,7 +250,8 @@ struct SectorObject {
     engine3d::Vec3 finalDockApproach{};
     int courseEarliest{};
     int avoidanceManeuver{};
-    int dockPathIndex{-1};
+    // O_InitObject sets only the port to -1. The path stays zero until a docking order.
+    int dockPathIndex{};
 
     int dockUpdateTime{};
     int gateLightStep{};
