@@ -61,6 +61,15 @@ bool BodyStore::canLoad(Word id) {
 
 // Linux 0x0807bb90, 0x0807ee20 | Windows 0x0049b320, 0x0049e000 (append to loaded body list)
 ModelBody* BodyStore::install(ModelBody&& body) {
+    // Apply the shared material after text export, once for all users of the coarsest LOD.
+    constexpr Word kLegacyLodMaterial = 1157;
+    if (!(body.flags & ModelBody::LocalMaterials) && body.meshes.size() > 3 && body.materials.size() > 1) {
+        for (auto& part : body.meshes.back().parts) {
+            for (auto& group : part.groups) {
+                group.material = kLegacyLodMaterial;
+            }
+        }
+    }
     auto entry = bodies_.insert(bodies_.end(), std::move(body));
     byId_[entry->id] = entry;
     return &*entry;
@@ -129,16 +138,6 @@ ModelBody* BodyStore::load(Word id) {
         }
     }
     result->unusedSince = 0;
-    // ORIGINAL_BEHAVIOR: Every lookup replaces the coarsest LOD's face materials with 1157 for
-    // legacy multimaterial bodies with at least four LODs.
-    if (!(result->flags & ModelBody::LocalMaterials) && result->meshes.size() > 3 &&
-        result->materials.size() > 1) {
-        for (auto& part : result->meshes.back().parts) {
-            for (auto& group : part.groups) {
-                group.material = 1157;
-            }
-        }
-    }
     return result;
 }
 
