@@ -80,7 +80,14 @@ std::vector<std::string> looseCandidates(const fs::path& pattern) {
     }
     const bool all = mask == "*" || mask == "*.*";
     std::error_code ec;
-    for (fs::directory_iterator it(pattern.parent_path(), ec), end; it != end; it.increment(ec)) {
+    const auto directory = pattern.parent_path();
+    fs::directory_iterator it(directory, ec), end;
+    // _findfirst includes the dot entries below the volume root. Story filters
+    // them itself and distinguishes an empty directory from a failed search.
+    if (!ec && all && directory.lexically_normal() != directory.root_path()) {
+        names = {".", ".."};
+    }
+    for (; it != end; it.increment(ec)) {
         auto name = it->path().filename().string();
         if (all || fnmatch(mask.c_str(), system::lowercaseAscii(name).c_str(), 0) == 0) {
             names.push_back(std::move(name));

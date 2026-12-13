@@ -52,6 +52,7 @@ bool IconTypes::load(const vfs::AssetStore& assets, const types::ObjectDatabase&
 bool IconTypes::read(types::EgoReader& file, const types::ObjectDatabase& database,
                      const types::Report& report) {
     styles = {};
+    const bool fl = gameEdition() == GameEdition::FL;
     while (!file.failed()) {
         Word main = file.namedInteger(kMainTypes);
         if (file.failed()) {
@@ -72,8 +73,14 @@ bool IconTypes::read(types::EgoReader& file, const types::ObjectDatabase& databa
             style.subtype.assign(database.tables[main].size(), {});
         }
         for (Word i = 0; i < subtypes && !file.failed(); ++i) {
-            auto subtype = database.subtype(type, file.string(), report);
-            // ORIGINAL_BEHAVIOR: Invalid subtypes still consume their three icon entries.
+            // TC 0x0041f1d0 and AP 0x0041d9e0 keep the low word of a global type
+            // lookup. Only FL looks within the current type and skips invalid rows.
+            auto name = file.string();
+            auto subtype =
+                fl ? database.subtype(type, name, report) : database.typeCode(name, report) & 0xffff;
+            if (!fl && !inRange(subtype, style.subtype.size())) {
+                break;
+            }
             auto icons = readVariants(file, report);
             if (inRange(subtype, style.subtype.size())) {
                 style.subtype[subtype] = icons;
@@ -87,6 +94,9 @@ bool IconTypes::read(types::EgoReader& file, const types::ObjectDatabase& databa
         for (Word i = 0; i < groups && !file.failed(); ++i) {
             std::string unknown;
             Word group = file.namedInteger(names, &unknown);
+            if (!fl && !inRange(group, style.group.size())) {
+                break;
+            }
             auto icons = readVariants(file, report);
             if (unknown.empty() && inRange(group, style.group.size())) {
                 style.group[group] = icons;

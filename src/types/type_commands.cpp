@@ -268,10 +268,16 @@ std::optional<story::NativeResult> detail::dispatchTypeProperty(GameData& data, 
     case SA_GetTypeCodeByName:
         return nativeReturn(string(0) ? database.typeCode(*string(0), report) : 0);
 
-    case SA_GetSubTypeByName:
-        return nativeReturn(!database.SA_ValidateMainType(a, validationReport) ? 0
-                            : string(1) ? database.subtype(MainType(a), *string(1), report)
-                                        : -1);
+    case SA_GetSubTypeByName: {
+        if (!database.SA_ValidateMainType(a, validationReport)) {
+            return nativeReturn(0);
+        }
+        // TC 0x0043ae50 and AP 0x0043a0e0 return subtype zero on a miss.
+        // FL 0x004437a0 distinguishes missing names from the first record.
+        const auto name = string(1);
+        const auto subtype = name ? database.subtype(MainType(a), *name, report) : -1;
+        return nativeReturn(gameEdition() == GameEdition::FL ? subtype : std::max(0, subtype));
+    }
 
     case SA_GetGTypeCodeByName:
         return nativeReturn(string(0) ? database.groupTypeCode(*string(0), report) : 0);

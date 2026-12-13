@@ -314,14 +314,25 @@ class LinuxMovie final : public MovieStream {
             return false;
         }
         timestamps_.push_back(stamp);
-        return true;
+        ALint state{};
+        alGetSourcei(source_, AL_SOURCE_STATE, &state);
+        if (state == AL_STOPPED || state == AL_INITIAL) {
+            // The previous block can finish during decoding. On a stopped source
+            // OpenAL marks even the new buffer processed and play rewinds the queue.
+            // Keep only the block we just appended, as in DirectShowAudio.
+            if (state == AL_STOPPED) {
+                discardPlayed(1);
+            }
+            alSourcePlay(source_);
+        }
+        return alGetError() == AL_NO_ERROR;
     }
 
     // Linux 0x08184f50, 0x08184fa0, 0x08183740 | Windows uses DirectSound buffer cursors.
-    void discardPlayed() {
+    void discardPlayed(int keep = 0) {
         ALint count{};
         alGetSourcei(source_, AL_BUFFERS_PROCESSED, &count);
-        while (count-- > 0) {
+        while (count-- > keep) {
             ALuint buffer{};
             alSourceUnqueueBuffers(source_, 1, &buffer);
             if (!timestamps_.empty()) {
@@ -347,20 +358,9 @@ class LinuxMovie final : public MovieStream {
         if (endMs_ != -1 && pollTime() >= endMs_) {
             return false;
         }
-        ALint queued{};
-        alGetSourcei(source_, AL_BUFFERS_QUEUED, &queued);
-        while (queued < 2 && queueOne()) {
-            ++queued;
+        while (timestamps_.size() < 2 && queueOne()) {
         }
-        if (!queued) {
-            return false;
-        }
-        ALint state{};
-        alGetSourcei(source_, AL_SOURCE_STATE, &state);
-        if (state == AL_STOPPED || state == AL_INITIAL) {
-            alSourcePlay(source_);
-        }
-        return true;
+        return !timestamps_.empty();
     }
 
     // Linux 0x081839d0 | Windows 0x004ffaf0 (DirectDraw media-stream sample).
@@ -484,14 +484,13 @@ public:
             if (!source_) {
                 return true;
             }
+            drainSource();
+            lastAudioMs_ = std::max(time, 0);
             if (ownsVorbis_) {
-                // ORIGINAL_BEHAVIOR: Only an explicit stop drains queued lines and timestamps.
                 // ORIGINAL_DEVIATION: Reject failed seeks instead of playing unrelated speech
                 // from the decoder's previous position.
                 return ov_time_seek(&vorbis_, time / 1000.) == 0;
             }
-            drainSource();
-            lastAudioMs_ = std::max(time, 0);
             audioSample_ = av_rescale(lastAudioMs_, sampleRate_, 1000);
             pcm_.clear();
             pcmOffset_ = 0;
@@ -534,15 +533,7 @@ public:
             return true;
         }
         discardPlayed();
-        if (!queueOne()) {
-            return false;
-        }
-        ALint state{};
-        alGetSourcei(source_, AL_SOURCE_STATE, &state);
-        if (state != AL_PLAYING) {
-            alSourcePlay(source_);
-        }
-        return alGetError() == AL_NO_ERROR;
+        return queueOne();
     }
 
     // Linux 0x081846c0 | Windows inlined in MOV_SetPaused at 0x004b4750
