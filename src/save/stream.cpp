@@ -7,7 +7,7 @@
 
 namespace x3::save {
 
-Reader::Reader(Source source) : source_(std::move(source)) {}
+Reader::Reader(Source source, std::size_t readAhead) : source_(std::move(source)), readAhead_(readAhead) {}
 
 std::span<const std::uint8_t> Reader::bytes(std::size_t size) {
     if (!good_ || size == 0) {
@@ -21,25 +21,37 @@ std::span<const std::uint8_t> Reader::bytes(std::size_t size) {
         return part;
     }
 
-    // Grow against bytes actually available, including for very large lengths
-    // read from damaged compressed files.
-    scratch_.clear();
+    // STOR alternates one-byte tags and four-byte words millions of times.
+    // Consume those directly from a block, keeping any split field across refills.
+    if (size <= available_) {
+        auto part = std::span(scratch_).subspan(scratch_.size() - available_, size);
+        available_ -= size;
+        position_ += size;
+        return part;
+    }
+    if (available_) {
+        std::memmove(scratch_.data(), scratch_.data() + scratch_.size() - available_, available_);
+    }
+    scratch_.resize(available_);
+    // Grow against bytes actually available for large lengths from damaged files.
     while (scratch_.size() < size) {
         auto used = scratch_.size();
-        auto count = std::min<std::size_t>(32768, size - used);
+        auto count = std::min<std::size_t>(32768, std::max(size, readAhead_) - used);
         scratch_.resize(used + count);
         auto got = source_(std::span(scratch_).subspan(used, count));
         if (got > count) {
             got = 0;
         }
         scratch_.resize(used + got);
-        position_ += got;
         if (!got) {
             good_ = false;
             break;
         }
     }
-    return scratch_;
+    auto consumed = std::min(size, scratch_.size());
+    position_ += consumed;
+    available_ = scratch_.size() - consumed;
+    return std::span(scratch_).first(consumed);
 }
 
 bool Reader::cookie(std::string_view expected) {

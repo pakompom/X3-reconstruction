@@ -18,7 +18,7 @@ public:
 
     explicit Reader(std::span<const std::uint8_t> data) : input_(data) {}
 
-    explicit Reader(Source source);
+    explicit Reader(Source source, std::size_t readAhead = 0);
 
     std::span<const std::uint8_t> bytes(std::size_t size);
     bool cookie(std::string_view expected);
@@ -40,6 +40,8 @@ private:
     Source source_;
     std::span<const std::uint8_t> input_;
     std::vector<std::uint8_t> scratch_;
+    std::size_t readAhead_ = 0;
+    std::size_t available_ = 0;
     std::size_t position_ = 0;
     bool good_ = true;
 };

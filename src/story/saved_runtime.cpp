@@ -10,6 +10,47 @@
 #include <unordered_set>
 
 namespace x3::story {
+
+template <class T> void HeapDirectory<T>::insert(HeapNode* node, std::optional<std::uint32_t> savedId) {
+    if (buckets.empty()) {
+        buckets.resize(8);
+    }
+    if (!savedId) {
+        savedId = system::allocateTableKey(cursor, [this](auto id) { return slot(id) != nullptr; });
+        if (!*savedId) {
+            throw StoryFormatError("story heap ids exhausted");
+        }
+    } else if (!*savedId || slot(*savedId)) {
+        throw StoryFormatError("invalid duplicate Story heap id");
+    }
+    // Allocate before detaching a value that is moving between VMs.
+    Buckets grown;
+    if (count + 1 >= buckets.size()) {
+        grown.resize(4 * buckets.size());
+    }
+    if (node->releaseEntry) {
+        (*node->releaseEntry)(node->id);
+    }
+    node->id = *savedId;
+    node->next = nullptr;
+    slot(node->id) = node;
+    ++count;
+    system::accountRepresentedAllocation(0, 12);
+    // Like X_TableAdd, append before growth and prepend during rehash.
+    if (!grown.empty()) {
+        for (auto* head : buckets) {
+            while (head) {
+                auto& dest = grown[head->id & (grown.size() - 1)];
+                auto* next = head->next;
+                head->next = dest;
+                dest = head;
+                head = next;
+            }
+        }
+        buckets.swap(grown);
+    }
+}
+
 namespace {
 
 enum SavedTaskState : std::uint16_t { STORY_TASK_RUNNABLE = 1, STORY_TASK_SUSPENDED = 2 };
@@ -26,12 +67,14 @@ template <class T, class Visit> void each(system::HashTable<T>& table, Visit vis
     }
 }
 
-template <class T, class Visit> void eachLive(system::HashTable<WeakHeapRef<T>>& directory, Visit visit) {
-    each(directory, [&](Int id, const auto& weak) {
-        if (auto ref = weak.lock()) {
-            visit(id, ref);
+template <class T, class Visit> void eachLive(HeapDirectory<T>& directory, Visit visit) {
+    for (auto* head : directory.buckets) {
+        for (auto* node = head; node; node = node->next) {
+            if (node->strong) {
+                visit(std::bit_cast<Int>(node->id), HeapRef<T>(HeapView<T>{node}));
+            }
         }
-    });
+    }
 }
 
 // Heap walks include keys as well as values, and leave deferred zero arrays unmaterialized.
@@ -51,25 +94,10 @@ template <class Visit> void visitContainerCells(const Value& container, Visit vi
 }
 
 template <class H, class T>
-bool registerHeapValue(const std::shared_ptr<H>& heap, system::HashTable<WeakHeapRef<T>> H::* member,
-                       HeapView<T> object, bool restoring = false) {
+bool registerHeapValue(const std::shared_ptr<H>& heap, HeapDirectory<T> H::* member, HeapView<T> object,
+                       std::optional<std::uint32_t> savedId = {}) {
     if (!object || object.block->registeredWith == heap->memory.get()) {
         return false;
-    }
-    auto& index = heap.get()->*member;
-    const auto oldId = std::bit_cast<Int>(object->id);
-    Int id;
-    if (restoring) {
-        if (!oldId || index.contains(oldId)) {
-            throw StoryFormatError("invalid duplicate Story heap id");
-        }
-        index.add(oldId, object);
-        id = oldId;
-    } else {
-        id = index.allocateKey(object);
-        if (!id) {
-            throw StoryFormatError("story heap ids exhausted");
-        }
     }
     constexpr bool kIsArray = std::is_same_v<T, Array>;
     constexpr bool kIsTable = std::is_same_v<T, Table>;
@@ -77,16 +105,18 @@ bool registerHeapValue(const std::shared_ptr<H>& heap, system::HashTable<WeakHea
                            : kIsTable ? AllocationClass::Table
                                       : AllocationClass::String;
     constexpr unsigned kBytes = kIsArray ? 20 : kIsTable ? 24 : 12;
-    auto& release = kIsArray ? heap->releaseArray : kIsTable ? heap->releaseTable : heap->releaseString;
-    if (!release) {
-        release = std::make_shared<std::function<void(std::uint32_t)>>(
+    auto& index = heap.get()->*member;
+    if (!index.release) {
+        index.release = std::make_shared<std::function<void(std::uint32_t)>>(
             [owner = std::weak_ptr<H>(heap), memory = heap->memory, member](std::uint32_t key) {
                 if (auto directory = owner.lock()) {
-                    (directory.get()->*member).remove(std::bit_cast<Int>(key));
+                    (directory.get()->*member).remove(key);
                 }
                 memory->release(kKind, kBytes);
             });
     }
+    auto* node = static_cast<HeapNode*>(object.block);
+    index.insert(node, savedId);
     if constexpr (kIsArray) {
         object->elements.bindMemory(heap->memory.get());
     } else if constexpr (kIsTable) {
@@ -94,8 +124,9 @@ bool registerHeapValue(const std::shared_ptr<H>& heap, system::HashTable<WeakHea
     } else {
         object->trackText();
     }
-    object->registerAt(release, std::uint32_t(id));
-    object.block->registeredWith = heap->memory.get();
+    // Keep the previous StoryMemory alive through bindMemory, even if its VM is gone.
+    node->releaseEntry = index.release;
+    node->registeredWith = heap->memory.get();
     heap->memory->allocate(kKind, kBytes);
     return true;
 }
@@ -121,7 +152,7 @@ WireValue pack(const Value& value) {
         return {WireTag::User, value.get<NativeUserValue>().savedPayload};
     case ValueTag::Array: {
         auto ref = value.get<ArrayRef>();
-        return {WireTag::Array, ref ? ref->id : 0};
+        return {WireTag::Array, ref ? ref.block->id : 0};
     }
 
     case ValueTag::Table: {
@@ -129,7 +160,7 @@ WireValue pack(const Value& value) {
         if (!ref) {
             throw StoryFormatError("saving null Story table");
         }
-        return {WireTag::Table, ref->id};
+        return {WireTag::Table, ref.block->id};
     }
 
     case ValueTag::String: {
@@ -137,7 +168,7 @@ WireValue pack(const Value& value) {
         if (!ref) {
             throw StoryFormatError("saving null dynamic Story string");
         }
-        return {WireTag::String, ref->id};
+        return {WireTag::String, ref.block->id};
     }
 
     case ValueTag::Object: {
@@ -148,19 +179,19 @@ WireValue pack(const Value& value) {
     throw StoryFormatError("unknown runtime value tag");
 }
 
-template <class T> HeapRef<T> lookup(const system::HashTable<WeakHeapRef<T>>& values, std::uint32_t id) {
-    if (auto* entry = values.find(std::bit_cast<Int>(id))) {
-        if (auto ref = entry->lock()) {
-            return ref;
+template <class T> HeapRef<T> lookup(HeapDirectory<T>& values, std::uint32_t id) {
+    if (!values.buckets.empty()) {
+        if (auto* node = values.slot(id); node && node->strong) {
+            return HeapView<T>{node};
         }
     }
     throw StoryFormatError("unresolved Story heap reference " + std::to_string(id));
 }
 
 struct Directories {
-    const system::HashTable<WeakHeapRef<HeapString>>& strings;
-    const system::HashTable<WeakHeapRef<Array>>& arrays;
-    const system::HashTable<WeakHeapRef<Table>>& tables;
+    HeapDirectory<HeapString>& strings;
+    HeapDirectory<Array>& arrays;
+    HeapDirectory<Table>& tables;
     const Runtime& runtime;
 
     // SV_Load. Linux 0x080a27d0 | Windows 0x004bce00
@@ -297,8 +328,8 @@ Value makeString(std::string text) {
 
 // Temporary text buffers in SE_DispatchNativeCommand and SV_FormatValue.
 // Linux 0x080b5960, 0x080b0670 | Windows 0x004c89e0, 0x004c69a0
-AllocationStorage temporaryText(std::size_t bytes) {
-    AllocationStorage buffer(AllocationClass::TemporaryText);
+AllocationStorage<AllocationClass::TemporaryText> temporaryText(std::size_t bytes) {
+    AllocationStorage<AllocationClass::TemporaryText> buffer;
     if (auto* vm = Runtime::active_) {
         buffer.bind(vm->memory());
         buffer.add(bytes);
@@ -465,7 +496,8 @@ bool Runtime::writeState(save::Writer& out) {
     auto header = [&](std::size_t i) {
         const auto& a = *arrays[i];
         const auto& cells = a.elements;
-        return save::ArrayHeader{a.id, cells.capacity(), cells.deferred() ? std::uint32_t(cells.size()) : 0,
+        return save::ArrayHeader{arrays[i].block->id, cells.capacity(),
+                                 cells.deferred() ? std::uint32_t(cells.size()) : 0,
                                  cells.deferred() ? 0 : cells.size()};
     };
     auto writeCells = [&](save::Writer& writer, std::size_t i) {
@@ -500,7 +532,7 @@ save::StoryState Runtime::captureState(std::vector<ArrayRef>* liveArrays) {
     });
     // Scan every live container exactly once, including cycles outside of object/task variables.
     std::vector<Value> containers;
-    containers.reserve(heap_->arrays.count() + heap_->tables.count());
+    containers.reserve(heap_->arrays.count + heap_->tables.count);
     auto collect = [&](Int, const auto& ref) { containers.emplace_back(ref); };
     eachLive(heap_->arrays, collect);
     eachLive(heap_->tables, collect);
@@ -508,16 +540,16 @@ save::StoryState Runtime::captureState(std::vector<ArrayRef>* liveArrays) {
         visitContainerCells(entry, [&](Value& cell) { registerValue(cell); });
     }
     releaseRecords(containers);
-    out.cursors = {instances_.keyCursor(), heap_->arrays.keyCursor(), heap_->tables.keyCursor(),
-                   tasks_.keyCursor(), heap_->strings.keyCursor()};
-    out.strings.reserve(heap_->strings.count());
+    out.cursors = {instances_.keyCursor(), heap_->arrays.cursor, heap_->tables.cursor, tasks_.keyCursor(),
+                   heap_->strings.cursor};
+    out.strings.reserve(heap_->strings.count);
     eachLive(heap_->strings, [&](Int id, const auto& string) {
         out.strings.push_back({std::uint32_t(id), string->text.c_str()});
     });
     if (liveArrays) {
-        liveArrays->reserve(heap_->arrays.count());
+        liveArrays->reserve(heap_->arrays.count);
     } else {
-        out.arrays.reserve(heap_->arrays.count());
+        out.arrays.reserve(heap_->arrays.count);
     }
     eachLive(heap_->arrays, [&](Int id, const auto& array) {
         if (liveArrays) {
@@ -535,7 +567,7 @@ save::StoryState Runtime::captureState(std::vector<ArrayRef>* liveArrays) {
         }
         out.arrays.push_back(std::move(record));
     });
-    out.tables.reserve(heap_->tables.count());
+    out.tables.reserve(heap_->tables.count);
     eachLive(heap_->tables, [&](Int id, const auto& table) {
         save::SavedTable record{std::uint32_t(id), std::uint32_t(table->keyCursor()), {}};
         record.entries.reserve(table->size());
@@ -594,15 +626,15 @@ bool Runtime::restoreState(save::StoryState state, const RestoredCompletion& ext
     Runtime next(program(), false);
     Activation restoreHeap(next);
     {
-        AllocationStorage locationName(AllocationClass::TemporaryText);
+        AllocationStorage<AllocationClass::TemporaryText> locationName;
         locationName.bind(next.memory());
         locationName.add(state.location.size() + 1);
     }
     next.tasks_ = tasks_.emptyWithSameLayout();
     next.instances_ = instances_.emptyWithSameLayout();
-    next.heap_->arrays = heap_->arrays.emptyWithSameLayout();
-    next.heap_->tables = heap_->tables.emptyWithSameLayout();
-    next.heap_->strings = heap_->strings.emptyWithSameLayout();
+    next.heap_->arrays.buckets.resize(heap_->arrays.buckets.size());
+    next.heap_->tables.buckets.resize(heap_->tables.buckets.size());
+    next.heap_->strings.buckets.resize(heap_->strings.buckets.size());
     // Keep forward references alive in save order and resolve IDs through the VM's own directories.
     // A second set of hash tables would duplicate millions of entries in a large universe.
     Directories directory{next.heap_->strings, next.heap_->arrays, next.heap_->tables, next};
@@ -625,29 +657,27 @@ bool Runtime::restoreState(save::StoryState state, const RestoredCompletion& ext
         if (!state.tasks.empty()) {
             next.tasks_.setKeyCursor(state.cursors.task);
         }
-        next.heap_->strings.setKeyCursor(state.cursors.string);
-        next.heap_->arrays.setKeyCursor(state.cursors.array);
-        next.heap_->tables.setKeyCursor(state.cursors.table);
+        next.heap_->strings.cursor = system::normalizeTableCursor(state.cursors.string);
+        next.heap_->arrays.cursor = system::normalizeTableCursor(state.cursors.array);
+        next.heap_->tables.cursor = system::normalizeTableCursor(state.cursors.table);
         strings.reserve(state.strings.size());
         for (auto& record : state.strings) {
-            auto s = makeHeapRef<HeapString>(std::move(record.text), record.id);
-            registerHeapValue(next.heap_, &Heap::strings, s, true);
+            auto s = makeHeapRef<HeapString>(std::move(record.text));
+            registerHeapValue(next.heap_, &Heap::strings, s, record.id);
             strings.push_back(std::move(s));
         }
         releaseRecords(state.strings);
         arrays.reserve(state.arrays.size());
         for (const auto& record : state.arrays) {
             auto a = makeHeapRef<Array>();
-            a->id = record.id;
-            registerHeapValue(next.heap_, &Heap::arrays, a, true);
+            registerHeapValue(next.heap_, &Heap::arrays, a, record.id);
             arrays.push_back(std::move(a));
         }
         tables.reserve(state.tables.size());
         for (const auto& record : state.tables) {
             auto t = makeHeapRef<Table>();
-            t->id = record.id;
             t->restoreKeyCursor(std::bit_cast<Int>(record.lastIntegerKey));
-            registerHeapValue(next.heap_, &Heap::tables, t, true);
+            registerHeapValue(next.heap_, &Heap::tables, t, record.id);
             tables.push_back(std::move(t));
         }
         for (const auto& inst : state.instances) {

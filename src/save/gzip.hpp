@@ -28,11 +28,13 @@ public:
         return file_ != nullptr;
     }
 
-    Reader reader() {
-        return Reader([this](std::span<std::uint8_t> dest) -> std::size_t {
-            int count = gzread(file_, dest.data(), static_cast<unsigned>(dest.size()));
-            return count > 0 ? static_cast<std::size_t>(count) : 0;
-        });
+    Reader reader(std::size_t readAhead = 0) {
+        return Reader(
+            [this](std::span<std::uint8_t> dest) -> std::size_t {
+                int count = gzread(file_, dest.data(), static_cast<unsigned>(dest.size()));
+                return count > 0 ? static_cast<std::size_t>(count) : 0;
+            },
+            readAhead);
     }
 
     Writer writer() {

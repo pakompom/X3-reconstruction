@@ -52,15 +52,15 @@ struct ObjectIdentity {
 ArrayRef makeArray(std::initializer_list<Value> values = {});
 TableRef makeTable();
 Value makeString(std::string text);
-AllocationStorage temporaryText(std::size_t bytes);
+AllocationStorage<AllocationClass::TemporaryText> temporaryText(std::size_t bytes);
 
 // SV_ArrayAlloc/Read/Resize. Linux 0x080b1590, 0x080b1690, 0x080b2130 | Windows 0x004c7270, 0x004c7320, 0x004c7590
 class ArrayCells {
     mutable std::vector<Value> values_;
     mutable std::uint32_t deferredLength_ = 0;
     std::int32_t capacity_ = 0;
-    // The enclosing HeapEntry retains StoryMemory until after its members are destroyed.
-    mutable AllocationTracker<StoryMemory*> cells_{AllocationClass::ArrayCells};
+    // The enclosing HeapNode retains StoryMemory until after its members are destroyed.
+    mutable AllocationTracker<AllocationClass::ArrayCells> cells_;
 
     void allocateDeferredCells(bool writing) const;
 
@@ -268,11 +268,11 @@ public:
     }
 };
 
-struct Array : HeapEntry {
+struct Array {
     ArrayCells elements;
 };
 
-class Table : public HeapEntry {
+class Table {
     struct Entry {
         Value value;
         Value key; // SV_TableRemoveAll releases the key before the value.
@@ -282,8 +282,8 @@ class Table : public HeapEntry {
     std::vector<Chain> buckets_;
     std::size_t entryCount_ = 0;
     std::int32_t keyCursor_ = 1;
-    AllocationTracker<StoryMemory*> bucketMemory_{AllocationClass::TableBuckets};
-    AllocationTracker<StoryMemory*> entryMemory_{AllocationClass::TableEntries};
+    AllocationTracker<AllocationClass::TableBuckets> bucketMemory_;
+    AllocationTracker<AllocationClass::TableEntries> entryMemory_;
 
 public:
     std::size_t size() const {
@@ -592,8 +592,8 @@ private:
     bool nativeResultReady = false;
     bool stoppedScheduler = false;
     bool stepped = false;
-    AllocationStorage headerMemory{AllocationClass::Task};
-    AllocationStorage stackMemory{AllocationClass::TaskStack};
+    AllocationStorage<AllocationClass::Task> headerMemory;
+    AllocationStorage<AllocationClass::TaskStack> stackMemory;
 
     void freeStorage() {
         stackMemory.clear();
@@ -603,6 +603,41 @@ private:
 
 class FileCommands;
 class RegexpRegistry;
+
+// X_Table order and accounting, with the chain link stored in the heap block itself.
+// The directory borrows each node until its destructor unlinks it.
+template <class T> struct HeapDirectory {
+    using Buckets = std::vector<HeapNode*, system::RecordAllocator<HeapNode*, 0, 4>>;
+    system::RecordCharge<0, 16> header{true};
+    Buckets buckets;
+    HeapRelease release;
+    std::size_t count = 0;
+    std::uint32_t cursor = 1;
+
+    HeapDirectory() = default;
+    HeapDirectory(const HeapDirectory&) = delete;
+
+    ~HeapDirectory() {
+        system::accountRepresentedRelease(0, std::uint32_t(count * 12));
+    }
+
+    HeapNode*& slot(std::uint32_t id) {
+        auto** link = &buckets[id & (buckets.size() - 1)];
+        while (*link && (*link)->id != id) {
+            link = &(*link)->next;
+        }
+        return *link;
+    }
+
+    void remove(std::uint32_t id) {
+        auto& link = slot(id);
+        link = link->next;
+        --count;
+        system::accountRepresentedRelease(0, 12);
+    }
+
+    void insert(HeapNode* node, std::optional<std::uint32_t> savedId);
+};
 
 class Runtime {
 public:
@@ -694,7 +729,7 @@ private:
     friend ArrayRef makeArray(std::initializer_list<Value>);
     friend TableRef makeTable();
     friend Value makeString(std::string);
-    friend AllocationStorage temporaryText(std::size_t);
+    friend AllocationStorage<AllocationClass::TemporaryText> temporaryText(std::size_t);
 
     static inline thread_local Runtime* active_ = nullptr;
 
@@ -758,10 +793,9 @@ private:
 
     struct Heap {
         std::shared_ptr<StoryMemory> memory = std::make_shared<StoryMemory>();
-        system::HashTable<WeakHeapRef<Array>> arrays;
-        system::HashTable<WeakHeapRef<Table>> tables;
-        system::HashTable<WeakHeapRef<HeapString>> strings;
-        HeapRelease releaseArray, releaseTable, releaseString;
+        HeapDirectory<Array> arrays;
+        HeapDirectory<Table> tables;
+        HeapDirectory<HeapString> strings;
     };
 
     std::shared_ptr<Heap> heap_ = std::make_shared<Heap>();

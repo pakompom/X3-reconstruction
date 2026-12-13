@@ -10,6 +10,24 @@
 
 namespace x3::system {
 
+inline constexpr std::uint32_t kLastTableKey = 0x7ffffffe;
+
+inline std::uint32_t normalizeTableCursor(std::uint32_t value) {
+    return value > kLastTableKey ? value % (kLastTableKey - 1) + 1 : value;
+}
+
+// Linux 0x080e39d0 | Windows 0x0050d560
+inline std::uint32_t allocateTableKey(std::uint32_t& cursor, auto contains) {
+    auto advance = [&] { return cursor = cursor == kLastTableKey ? 1 : cursor + 1; };
+    const auto first = advance();
+    do {
+        if (!contains(cursor)) {
+            return cursor;
+        }
+    } while (advance() != first);
+    return 0;
+}
+
 // Game integer-key table. Save files expose the order in which it visits keys.
 template <class T> class HashTable {
 public:
@@ -41,7 +59,7 @@ public:
 
     // Linux 0x080e3780 | Windows 0x0050d470
     void setKeyCursor(std::uint32_t value) {
-        cursor_ = value > kLastKey ? value % (kLastKey - 1) + 1 : value;
+        cursor_ = normalizeTableCursor(value);
     }
 
     // Linux lookup inlined in 0x08099960 | Windows 0x00482710
@@ -97,14 +115,11 @@ public:
 
     // Linux 0x080e39d0 | Windows 0x0050d560
     Key allocateKey(T value) {
-        const auto first = advanceCursor();
-        do {
-            if (!contains(static_cast<Key>(cursor_))) {
-                add(static_cast<Key>(cursor_), std::move(value));
-                return static_cast<Key>(cursor_);
-            }
-        } while (advanceCursor() != first);
-        return 0;
+        Key key = allocateTableKey(cursor_, [this](Key k) { return contains(k); });
+        if (key) {
+            add(key, std::move(value));
+        }
+        return key;
     }
 
     // Linux 0x080e3a70 | Windows 0x0050d5c0
@@ -194,17 +209,12 @@ private:
     using Buckets = std::vector<Chain, RecordAllocator<Chain, 0, 4>>;
     Buckets buckets_;
     std::size_t count_ = 0;
-    static constexpr std::uint32_t kLastKey = 0x7ffffffe;
     std::uint32_t cursor_ = 1;
 
     void swap(HashTable& other) noexcept {
         buckets_.swap(other.buckets_);
         std::swap(count_, other.count_);
         std::swap(cursor_, other.cursor_);
-    }
-
-    std::uint32_t advanceCursor() {
-        return cursor_ = cursor_ == kLastKey ? 1 : cursor_ + 1;
     }
 
     std::size_t bucket(Key key) const {

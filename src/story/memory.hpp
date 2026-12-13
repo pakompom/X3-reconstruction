@@ -143,22 +143,21 @@ private:
 };
 
 // A native buffer can be larger or smaller than its C++ backing store on a 64-bit host.
-template <class Owner> class AllocationTracker {
+template <AllocationClass Kind, class Owner = StoryMemory*> class AllocationTracker {
 public:
-    explicit AllocationTracker(AllocationClass kind) : kind_(kind) {}
+    AllocationTracker() = default;
 
     AllocationTracker(const AllocationTracker&) = delete;
     AllocationTracker& operator=(const AllocationTracker&) = delete;
 
     AllocationTracker(AllocationTracker&& rhs) noexcept
-        : owner_(std::exchange(rhs.owner_, {})), kind_(rhs.kind_), bytes_(std::exchange(rhs.bytes_, 0)),
+        : owner_(std::exchange(rhs.owner_, {})), bytes_(std::exchange(rhs.bytes_, 0)),
           count_(std::exchange(rhs.count_, 0)) {}
 
     AllocationTracker& operator=(AllocationTracker&& rhs) noexcept {
         if (this != &rhs) {
             clear();
             owner_ = std::exchange(rhs.owner_, {});
-            kind_ = rhs.kind_;
             bytes_ = std::exchange(rhs.bytes_, 0);
             count_ = std::exchange(rhs.count_, 0);
         }
@@ -174,11 +173,11 @@ public:
             return;
         }
         if (owner_ && count_) {
-            owner_->release(kind_, bytes_, count_);
+            owner_->release(Kind, bytes_, count_);
         }
         owner_ = owner;
         if (owner_ && count_) {
-            owner_->allocate(kind_, bytes_, count_);
+            owner_->allocate(Kind, bytes_, count_);
         }
     }
 
@@ -188,7 +187,7 @@ public:
 
     void add(std::size_t bytes, std::uint32_t blocks = 1) {
         if (owner_) {
-            owner_->allocate(kind_, bytes, blocks);
+            owner_->allocate(Kind, bytes, blocks);
         }
         bytes_ += std::uint32_t(bytes);
         count_ += blocks;
@@ -196,7 +195,7 @@ public:
 
     void remove(std::size_t bytes, std::uint32_t blocks = 1) {
         if (owner_) {
-            owner_->release(kind_, bytes, blocks);
+            owner_->release(Kind, bytes, blocks);
         }
         bytes_ -= std::uint32_t(bytes);
         count_ -= blocks;
@@ -229,11 +228,11 @@ public:
 
 private:
     Owner owner_{};
-    AllocationClass kind_;
     std::uint32_t bytes_{};
     std::uint32_t count_{};
 };
 
-using AllocationStorage = AllocationTracker<std::shared_ptr<StoryMemory>>;
+template <AllocationClass Kind>
+using AllocationStorage = AllocationTracker<Kind, std::shared_ptr<StoryMemory>>;
 
 } // namespace x3::story

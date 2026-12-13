@@ -156,7 +156,7 @@ std::string TextDatabase::convert(std::string source) const {
 void TextDatabase::merge(int pageId, int language, std::vector<NewText> incoming) {
     auto& pages = languages_[language];
     const auto memory = memory_ ? memory_() : nullptr;
-    story::AllocationStorage importNodes(story::AllocationClass::TextPage);
+    story::AllocationStorage<story::AllocationClass::TextPage> importNodes;
     importNodes.bind(memory);
     if (!incoming.empty()) {
         importNodes.add(20 * incoming.size(), static_cast<unsigned>(incoming.size()));
@@ -478,7 +478,7 @@ bool TextDatabase::readCache(save::Reader& in) {
             page.slots.bind(owner);
             page.header.add(8);
             page.slots.add(12 * std::size_t(textCount));
-            story::AllocationStorage buffer(story::AllocationClass::TemporaryText);
+            story::AllocationStorage<story::AllocationClass::TemporaryText> buffer;
             buffer.bind(owner);
             for (int i = 0; i < textCount; ++i) {
                 auto id = std::bit_cast<std::int32_t>(in.u32());

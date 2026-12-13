@@ -182,7 +182,7 @@ bool loadSlot(const fs::path& directory, int slot, GameSaveState& state, GameSav
     if (!file) {
         return fail();
     }
-    auto in = file.reader();
+    auto in = file.reader(32768);
     SlotHeader title;
     if (!readTitle(in, title)) {
         return fail();

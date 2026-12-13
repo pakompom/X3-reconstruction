@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
+#include <functional>
+#include <memory>
+#include <type_traits>
 #include <utility>
 
 namespace x3::story {
@@ -11,32 +13,49 @@ namespace x3::story {
 class StoryMemory;
 
 struct HeapBlock {
-    std::uint32_t strong = 1, weak = 1;
+    std::uint32_t strong = 1, id = 0;
     const StoryMemory* registeredWith = nullptr;
     void (*destroy)(HeapBlock*) noexcept;
     static void release(HeapBlock* block) noexcept;
 };
 
+// Only registered values need a directory link. Keep it alive while destroying the
+// payload, since releasing a child can unlink another entry in the same bucket.
+using HeapRelease = std::shared_ptr<const std::function<void(std::uint32_t)>>;
+
+struct HeapNode : HeapBlock {
+    HeapNode* next = nullptr;
+    HeapRelease releaseEntry;
+
+    ~HeapNode() {
+        if (releaseEntry) {
+            (*releaseEntry)(id);
+        }
+    }
+};
+
+struct Array;
+class Table;
+struct HeapString;
+
+template <class T>
+using HeapHeader =
+    std::conditional_t<std::is_same_v<T, Array> || std::is_same_v<T, Table> || std::is_same_v<T, HeapString>,
+                       HeapNode, HeapBlock>;
+
 // The 64-bit Value stores its type in the low four bits of a HeapStorage address.
 inline constexpr std::size_t kHeapAlignment = sizeof(void*) == 8 ? 16 : alignof(HeapBlock);
 
-template <class T> struct alignas(std::max(kHeapAlignment, alignof(T))) HeapStorage final : HeapBlock {
-    std::optional<T> value;
-
-    static void releaseWeak(HeapBlock* p) noexcept {
-        if (p && !--p->weak) {
-            delete static_cast<HeapStorage*>(p);
-        }
-    }
+template <class T> struct alignas(std::max(kHeapAlignment, alignof(T))) HeapStorage final : HeapHeader<T> {
+    T value;
 
     static void destroyValue(HeapBlock* p) noexcept {
-        static_cast<HeapStorage*>(p)->value.reset();
-        releaseWeak(p);
+        delete static_cast<HeapStorage*>(p);
     }
 
-    template <class... Args>
-    explicit HeapStorage(Args&&... args)
-        : HeapBlock{1, 1, nullptr, destroyValue}, value(std::in_place, std::forward<Args>(args)...) {}
+    template <class... Args> explicit HeapStorage(Args&&... args) : value(std::forward<Args>(args)...) {
+        this->destroy = destroyValue;
+    }
 };
 
 // A view borrows the tagged cell's strong reference. Copying a HeapRef takes ownership.
@@ -46,7 +65,7 @@ template <class T> struct HeapView {
     HeapBlock* block = nullptr;
 
     T* get() const noexcept {
-        return block ? &*static_cast<HeapStorage<T>*>(block)->value : nullptr;
+        return block ? &static_cast<HeapStorage<T>*>(block)->value : nullptr;
     }
 
     T& operator*() const noexcept {
@@ -108,35 +127,5 @@ public:
 template <class T, class... Args> HeapRef<T> makeHeapRef(Args&&... args) {
     return HeapRef<T>::make(std::forward<Args>(args)...);
 }
-
-template <class T> class WeakHeapRef {
-    HeapBlock* block_ = nullptr;
-
-public:
-    WeakHeapRef() noexcept = default;
-
-    WeakHeapRef(HeapView<T> source) noexcept : block_(source.block) {
-        if (block_) {
-            ++block_->weak;
-        }
-    }
-
-    WeakHeapRef(const WeakHeapRef& other) noexcept : WeakHeapRef(HeapView<T>{other.block_}) {}
-
-    WeakHeapRef(WeakHeapRef&& other) noexcept : block_(std::exchange(other.block_, nullptr)) {}
-
-    WeakHeapRef& operator=(WeakHeapRef other) noexcept {
-        std::swap(block_, other.block_);
-        return *this;
-    }
-
-    ~WeakHeapRef() {
-        HeapStorage<T>::releaseWeak(block_);
-    }
-
-    HeapRef<T> lock() const noexcept {
-        return block_ && block_->strong ? HeapRef<T>(HeapView<T>{block_}) : HeapRef<T>{};
-    }
-};
 
 } // namespace x3::story

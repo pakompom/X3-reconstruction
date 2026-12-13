@@ -63,8 +63,8 @@ private:
     struct Page {
         std::vector<Index> entries;
         std::vector<story::HeapStringRef> strings;
-        story::AllocationStorage header{story::AllocationClass::TextPage};
-        story::AllocationStorage slots{story::AllocationClass::TextPage};
+        story::AllocationStorage<story::AllocationClass::TextPage> header;
+        story::AllocationStorage<story::AllocationClass::TextPage> slots;
         const Index* search(std::int32_t textId) const;
     };
 
