@@ -61,6 +61,7 @@ struct SceneInstance {
     Word soundChannel{-1};
     std::uint32_t soundFlags{};
     std::uint32_t cameraFlags{};
+    std::uint32_t sceneSlot{};
     Vec3 cameraPosition{};
     Vec3 soundVelocity{};
 
@@ -208,9 +209,46 @@ template <class Visitor> void visitInstanceTree(SceneInstance& root, const Visit
 class SceneBuffers;
 struct SceneParticles;
 
+// Effects and projectiles expire in bursts. Leave holes on removal and pack
+// the survivors in list order once, right before the next traversal.
+class SceneRoots {
+public:
+    void push_back(SceneInstance* node);
+    void unlink(SceneInstance& node);
+    void reindex() const;
+
+    auto& ordered() const {
+        if (dirty_) {
+            reindex();
+        }
+        return nodes_;
+    }
+
+    auto begin() const {
+        return ordered().begin();
+    }
+
+    auto end() const {
+        return ordered().end();
+    }
+
+    bool empty() const {
+        return first_ == nodes_.size();
+    }
+
+    SceneInstance* front() const {
+        return nodes_[first_];
+    }
+
+private:
+    mutable std::vector<SceneInstance*> nodes_;
+    mutable std::size_t first_{};
+    mutable std::size_t dirty_{};
+};
+
 struct JobScene {
     std::string name;
-    std::vector<SceneInstance*> instances;
+    SceneRoots instances;
     std::vector<SceneInstance*> cameras;
     std::shared_ptr<SceneBuffers> buffers;
     std::shared_ptr<SceneParticles> particles;

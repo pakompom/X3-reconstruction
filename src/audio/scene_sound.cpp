@@ -81,6 +81,7 @@ void SceneSound::sortByPriority(JobScene& scene) {
     }
     std::stable_sort(sounds, nodes.end(),
                      [](auto* a, auto* b) { return a->soundPriority > b->soundPriority; });
+    nodes.reindex();
 }
 
 // Linux 0x08075590 | Windows 0x00495e50

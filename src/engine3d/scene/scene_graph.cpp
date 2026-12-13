@@ -295,6 +295,40 @@ void SceneGraph::setAlpha(SceneInstance& node, Word alpha) {
     node.alphaOverride = alpha;
 }
 
+void SceneRoots::push_back(SceneInstance* node) {
+    if (dirty_ > nodes_.size() / 2) {
+        reindex();
+    }
+    node->sceneSlot = static_cast<std::uint32_t>(nodes_.size());
+    nodes_.push_back(node);
+}
+
+void SceneRoots::unlink(SceneInstance& node) {
+    // detachFromParent can pass a child whose scene is set but which was
+    // never a root in that scene.
+    if (node.sceneSlot >= nodes_.size() || nodes_[node.sceneSlot] != &node) {
+        return;
+    }
+    nodes_[node.sceneSlot] = nullptr;
+    ++dirty_;
+    while (first_ < nodes_.size() && !nodes_[first_]) {
+        ++first_;
+    }
+}
+
+void SceneRoots::reindex() const {
+    std::uint32_t count = 0;
+    for (auto* node : nodes_) {
+        if (node) {
+            node->sceneSlot = count;
+            nodes_[count++] = node;
+        }
+    }
+    nodes_.resize(count);
+    first_ = 0;
+    dirty_ = 0;
+}
+
 std::vector<SceneInstance*>& SceneGraph::instanceList(SceneInstance& node) {
     if (node.parent) {
         return node.parent->children;
@@ -302,7 +336,7 @@ std::vector<SceneInstance*>& SceneGraph::instanceList(SceneInstance& node) {
     if (!node.scene) {
         return jobs.detached;
     }
-    return node.flags & InstanceFlag::Camera ? node.scene->cameras : node.scene->instances;
+    return node.flags & InstanceFlag::Camera ? node.scene->cameras : node.scene->instances.ordered();
 }
 
 std::span<SceneInstance* const> SceneGraph::following(SceneInstance& cursor) {
@@ -315,6 +349,10 @@ std::span<SceneInstance* const> SceneGraph::following(SceneInstance& cursor) {
 }
 
 void SceneGraph::unlink(SceneInstance& node) {
+    if (!node.parent && node.scene && !(node.flags & InstanceFlag::Camera)) {
+        node.scene->instances.unlink(node);
+        return;
+    }
     auto& list = instanceList(node);
     // Newly created or detached nodes are at the tail. Each node occurs at most once.
     if (!list.empty() && list.back() == &node) {

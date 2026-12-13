@@ -34,7 +34,7 @@ SceneInstance* constraintTarget(SceneInstance& node, const SceneJobs& jobs, Word
     const auto& siblings = node.parent                           ? node.parent->children
                            : !node.scene                         ? jobs.detached
                            : (node.flags & InstanceFlag::Camera) ? node.scene->cameras
-                                                                 : node.scene->instances;
+                                                                 : node.scene->instances.ordered();
     auto here = std::find(siblings.begin(), siblings.end(), &node);
     if (here == siblings.end()) {
         return nullptr;
@@ -360,7 +360,7 @@ void SceneJobs::executeTrackCommand(SceneInstance& node, const MotionPath& path,
             }
         }
         if (node.parent || node.scene) {
-            const auto& group = node.parent ? node.parent->children : node.scene->instances;
+            const auto& group = node.parent ? node.parent->children : node.scene->instances.ordered();
             auto match = [&](const MotionPath& candidate) {
                 return !candidate.name.empty() && system::equalIgnoreCase(candidate.name, name);
             };

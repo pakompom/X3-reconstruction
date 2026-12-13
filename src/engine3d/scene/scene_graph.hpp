@@ -131,7 +131,12 @@ private:
         std::array<Word, 13> elements{};
     };
 
-    std::unordered_map<Word, std::list<Lensflare>> lensflares_;
+    struct CameraFlares {
+        std::list<Lensflare> nodes;
+        std::unordered_map<Word, std::list<Lensflare>::iterator> bySource;
+    };
+
+    std::unordered_map<Word, CameraFlares> lensflares_;
     BodyStore& bodies_;
 #ifdef _WIN32
     static constexpr unsigned kInstanceBytes = 0x270;

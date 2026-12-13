@@ -62,11 +62,11 @@ private:
     struct Entry {
         std::optional<DrawPart> draw;
         MeshPart* part{};
+        system::RecordCharge<2, 28> record{true};
     };
 
-    using List = std::list<Entry, system::RecordAllocator<Entry, 2, 28>>;
-    List active_;
-    List free_;
+    std::vector<Entry> entries_;
+    std::vector<std::pair<Word, unsigned>> order_;
 };
 
 class SceneBuffers {

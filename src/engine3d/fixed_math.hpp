@@ -56,6 +56,10 @@ struct Basis {
         return {r[0], r[1], r[2]};
     }
 
+    constexpr Vec3 column(unsigned i) const {
+        return {rows[0][i], rows[1][i], rows[2][i]};
+    }
+
     constexpr void setAxis(unsigned i, Vec3 value) {
         auto& r = rows[i];
         r[0] = value.x;
@@ -143,7 +147,11 @@ constexpr Word mulDiv(Word value, Word numerator, Word denominator) {
 
 Word mapClampedRange(Word inputMin, Word inputMax, Word outputMin, Word outputMax, Word input);
 
-Word dot(Vec3 a, Vec3 b);
+// Linux 0x080e7690 | Windows 0x00432ae0
+constexpr Word dot(Vec3 a, Vec3 b) {
+    return add(add(fixedMul(a.x, b.x), fixedMul(a.y, b.y)), fixedMul(a.z, b.z));
+}
+
 Vec3 cross(Vec3 a, Vec3 b);
 
 // Linux 0x08134d00 | Windows 0x00412c00
@@ -179,8 +187,17 @@ void setIdentity(Basis& result);
 void fromEuler(Basis& result, Euler angles);
 Euler toEuler(const Basis& rotation);
 Euler directionAngles(Vec3 direction, Diagnostic report = nullptr);
-Vec3 transformByRows(Vec3 vector, const Basis& basis);
-Vec3 transformByColumns(Vec3 vector, const Basis& basis);
+
+// Linux 0x080c79d0 | Windows 0x0050e520
+constexpr Vec3 transformByRows(Vec3 v, const Basis& m) {
+    return {dot(v, m.axis(0)), dot(v, m.axis(1)), dot(v, m.axis(2))};
+}
+
+// Linux 0x080c7ac0 | Windows 0x0050e640
+constexpr Vec3 transformByColumns(Vec3 v, const Basis& m) {
+    return {dot(v, m.column(0)), dot(v, m.column(1)), dot(v, m.column(2))};
+}
+
 Vec3 transformPoint(Vec3 point, const Matrix4& matrix);
 Vec3 transformWithOffset(Vec3 point, const Basis& basis, Vec3 offset);
 void multiply(const Basis& left, const Basis& right, Basis& result);

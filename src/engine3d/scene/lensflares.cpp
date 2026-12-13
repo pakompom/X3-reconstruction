@@ -78,21 +78,26 @@ JobScene* SceneGraph::createLensflareScene() {
 // B3D_ClearCameraLensflares / B3D_RemoveInstanceLensflares. Linux 0x08069180, 0x08082490 | Windows 0x0048ba90, 0x004a24d0
 void SceneGraph::releaseLensflares(Word instance) {
     std::vector<Word> release;
-    for (auto& [camera, nodes] : lensflares_) {
-        for (auto it = nodes.begin(); it != nodes.end();) {
-            if (instance && camera != instance && it->source != instance) {
-                ++it;
-                continue;
+    auto remove = [&](const Lensflare& flare) {
+        for (auto element : flare.elements) {
+            if (element) {
+                release.push_back(element);
             }
-            for (auto element : it->elements) {
-                if (element) {
-                    release.push_back(element);
-                }
+        }
+    };
+    for (auto& [camera, flares] : lensflares_) {
+        if (!instance || camera == instance) {
+            for (auto& node : flares.nodes) {
+                remove(node);
             }
-            it = nodes.erase(it);
+            flares.nodes.clear();
+        } else if (auto it = flares.bySource.find(instance); it != flares.bySource.end()) {
+            remove(*it->second);
+            flares.nodes.erase(it->second);
+            flares.bySource.erase(it);
         }
     }
-    std::erase_if(lensflares_, [](const auto& item) { return item.second.empty(); });
+    std::erase_if(lensflares_, [](const auto& item) { return item.second.nodes.empty(); });
     for (auto id : release) {
         if (auto* n = find(id)) {
             destroy(*n);
@@ -105,8 +110,8 @@ void SceneGraph::clearCameraLensflares() {
 }
 
 void SceneGraph::beginLensflareFrame() {
-    for (auto& [camera, nodes] : lensflares_) {
-        for (auto& n : nodes) {
+    for (auto& [camera, flares] : lensflares_) {
+        for (auto& n : flares.nodes) {
             n.visible = false;
         }
     }
@@ -122,14 +127,12 @@ void SceneGraph::projectLensflare(SceneInstance& source, const SceneView& view) 
     if (static_cast<unsigned>(source.lensflareType) >= view.definitions.lensflares.size()) {
         return;
     }
-    auto& nodes = lensflares_[view.camera.id];
-    auto it = std::ranges::find(nodes, source.id, &Lensflare::source);
-    if (it == nodes.end()) {
-        auto& n = nodes.emplace_back();
-        n.source = source.id;
-        n.definition = source.lensflareType;
-        it = std::prev(nodes.end());
+    auto& flares = lensflares_[view.camera.id];
+    auto [slot, inserted] = flares.bySource.try_emplace(source.id);
+    if (inserted) {
+        slot->second = flares.nodes.emplace(flares.nodes.end(), Lensflare{source.id, source.lensflareType});
     }
+    auto it = slot->second;
     auto p = source.cameraPosition;
     if (p.z <= 100 || p.z <= add(source.scaledSize, source.scaledSize)) {
         return;
@@ -186,7 +189,7 @@ void SceneGraph::checkLensflareVisibility(const SceneView& view) {
             if (list == lensflares_.end()) {
                 continue;
             }
-            for (auto& n : list->second) {
+            for (auto& n : list->second.nodes) {
                 if (!n.visible) {
                     continue;
                 }
@@ -260,7 +263,7 @@ void SceneGraph::updateLensflareInstances(Word scaleX, Word scaleY) {
                 if (list == lensflares_.end()) {
                     continue;
                 }
-                for (auto& n : list->second) {
+                for (auto& n : list->second.nodes) {
                     auto* source = find(n.source);
                     if (!source || static_cast<unsigned>(n.definition) >= definitions.size()) {
                         continue;

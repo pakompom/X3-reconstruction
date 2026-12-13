@@ -109,17 +109,17 @@ void append(MaterialBatch& material, std::size_t capacity, const SceneInstance& 
 
 // SC3D_SubmitInstancesAndSceneBuffers. Linux 0x08077d60 | Windows 0x00497e00
 void QueuedMeshParts::recycle() {
-    free_.splice(free_.end(), active_);
+    order_.clear();
 }
 
 // B3DB_AllocQueuedMeshPart. Linux inlined in I3D_DrawInstanceTree 0x08076aa0 | Windows 0x00494690
 void QueuedMeshParts::add(const DrawPart& draw, MeshPart& part) {
-    if (free_.empty()) {
-        active_.emplace_back();
-    } else {
-        active_.splice(active_.end(), free_, free_.begin());
+    const auto index = static_cast<unsigned>(order_.size());
+    if (index == entries_.size()) {
+        entries_.emplace_back();
     }
-    auto& entry = active_.back();
+    order_.emplace_back(draw.depth, index);
+    auto& entry = entries_[index];
     entry.draw.emplace(draw);
     // ORIGINAL_BEHAVIOR: The queue does not retain a temporary fog-pass bit from the instance tree.
     entry.draw->fogPass = false;
@@ -145,11 +145,15 @@ void QueuedMeshParts::submit(SceneView& view, BodyStore& bodies, SceneGraph& gra
                              SceneRenderDevice& device) {
     const bool nearFirst = view.camera.cameraFlags & CameraFlag::SortNearFirst;
     // ORIGINAL_BEHAVIOR: Equal depths preserve submission order in either sort direction.
-    active_.sort([nearFirst](const Entry& a, const Entry& b) {
-        return nearFirst ? a.draw->depth < b.draw->depth : a.draw->depth > b.draw->depth;
+    std::sort(order_.begin(), order_.end(), [nearFirst](const auto& a, const auto& b) {
+        if (a.first == b.first) {
+            return a.second < b.second;
+        }
+        return nearFirst ? a.first < b.first : a.first > b.first;
     });
     SceneInstance* previous = nullptr;
-    for (auto& record : active_) {
+    for (auto [depth, index] : order_) {
+        auto& record = entries_[index];
         const auto& draw = *record.draw;
         if (previous != &draw.node) {
             previous = &draw.node;

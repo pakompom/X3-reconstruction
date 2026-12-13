@@ -65,10 +65,6 @@ Word mapClampedRange(Word inputMin, Word inputMax, Word outputMin, Word outputMa
 }
 
 namespace {
-Vec3 column(const Basis& basis, int j) {
-    return {basis.rows[0][j], basis.rows[1][j], basis.rows[2][j]};
-}
-
 void setColumn(Basis& basis, int j, Vec3 value) {
     basis.rows[0][j] = value.x;
     basis.rows[1][j] = value.y;
@@ -137,11 +133,6 @@ Vec3 normalizeWithMessage(Vec3 v, Diagnostic report, const char* message) {
     return {Word(v.x * inverse), Word(v.y * inverse), Word(v.z * inverse)};
 }
 } // namespace
-
-// Linux 0x080e7690 | Windows 0x00432ae0
-Word dot(Vec3 a, Vec3 b) {
-    return add(add(fixedMul(a.x, b.x), fixedMul(a.y, b.y)), fixedMul(a.z, b.z));
-}
 
 Vec3 cross(Vec3 a, Vec3 b) {
     return {sub(fixedMul(a.y, b.z), fixedMul(a.z, b.y)), sub(fixedMul(a.z, b.x), fixedMul(a.x, b.z)),
@@ -324,20 +315,10 @@ Euler directionAngles(Vec3 direction, Diagnostic report) {
     return {alpha, atan2Angle(horizontal, v.y), 0};
 }
 
-// Linux 0x080c79d0 | Windows 0x0050e520
-Vec3 transformByRows(Vec3 v, const Basis& m) {
-    return {dot(v, m.axis(0)), dot(v, m.axis(1)), dot(v, m.axis(2))};
-}
-
-// Linux 0x080c7ac0 | Windows 0x0050e640
-Vec3 transformByColumns(Vec3 v, const Basis& m) {
-    return {dot(v, column(m, 0)), dot(v, column(m, 1)), dot(v, column(m, 2))};
-}
-
 // Linux 0x080c7d10 | Windows no paired entry identified
 Vec3 transformWithOffset(Vec3 point, const Basis& basis, Vec3 offset) {
     Vec3 pos = transformByColumns(point, basis) + offset;
-    Word w = add(kFixedOne, dot(point, column(basis, 3)));
+    Word w = add(kFixedOne, dot(point, basis.column(3)));
     return scaleRatio(pos, kFixedOne, w);
 }
 
@@ -401,8 +382,8 @@ bool invert(const Basis& a, Basis& result, Diagnostic report) {
 // Linux 0x080c8280 | Windows 0x0050eb90
 void orthonormalizeColumns(Basis& m, Diagnostic report) {
     auto norm = [&](Vec3 v) { return normalizeWithMessage(v, report, "X_Norm3ToOne: Nullvektor!\n"); };
-    Vec3 x = norm(column(m, 0));
-    Vec3 z = norm(cross(x, column(m, 1)));
+    Vec3 x = norm(m.column(0));
+    Vec3 z = norm(cross(x, m.column(1)));
     Vec3 y = norm(cross(z, x));
     setColumn(m, 0, x);
     setColumn(m, 1, y);

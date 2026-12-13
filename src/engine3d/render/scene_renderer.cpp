@@ -41,7 +41,7 @@ void bindBones(SceneInstance& node, BodyStore& bodies, std::uint32_t renderFlags
         }
         for (auto& name : body->meshes.front().bones) {
             SceneInstance* match = nullptr;
-            for (auto* sibling : (node.parent ? node.parent->children : node.scene->instances)) {
+            for (auto* sibling : (node.parent ? node.parent->children : node.scene->instances.ordered())) {
                 if ((match = findBone(*sibling, name))) {
                     break;
                 }

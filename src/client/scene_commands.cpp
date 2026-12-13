@@ -317,7 +317,7 @@ std::optional<story::NativeResult> Game::B3D_SysCall(std::uint16_t command, std:
             // ORIGINAL_BEHAVIOR: Follow the cursor's own sibling link. Only a body
             // search restarts at the scene head when its cursor is gone or has moved.
             std::span<SceneInstance* const> list =
-                command == B3D_CameraFind ? scene->cameras : scene->instances;
+                command == B3D_CameraFind ? scene->cameras : scene->instances.ordered();
             if (cursor && (!byBody || cursor->scene == scene)) {
                 list = graph.following(*cursor);
             }
