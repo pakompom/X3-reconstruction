@@ -33,7 +33,7 @@ int decay(int value, int step) {
 
 // O_UpdateBulletPositionRelativeToFiringObject. Linux 0x08104710 | Windows 0x00451430
 void positionChargingBullet(SectorObject& shot) {
-    auto* source = shot.bulletSource;
+    SectorObject* source = shot.bulletSource;
     if (!source || !source->instance) {
         return;
     }
@@ -115,7 +115,7 @@ void SectorWorld::update(int now, int duration) {
 
 // Linux 0x08112400 | Windows 0x0045c810 (camera course)
 void SectorWorld::updateCameraCourse(SectorObject& object) {
-    auto* target = object.cameraTarget;
+    SectorObject* target = object.cameraTarget;
     if (target && object.cameraConnectMode) {
         object.flight.desiredSpeed = 0;
     } else if (target && target->instance && object.instance) {
@@ -429,7 +429,7 @@ void SectorWorld::integrateSpace(SectorObject& space) {
         }
     }
     for (auto* ship : space.children[unsigned(MainType::Ship)]) {
-        auto* carrier = ship->courseTarget;
+        SectorObject* carrier = ship->courseTarget;
         if ((ship->flags & SectorObject::PendingRemoval) || ship->flight.course != ClearHangar || !carrier ||
             carrier->type != MainType::Ship || ship->dockPortIndex < 0 ||
             std::size_t(ship->dockPortIndex) >= carrier->dockPorts.size()) {

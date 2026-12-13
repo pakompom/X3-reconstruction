@@ -141,18 +141,17 @@ FloatMatrix instanceTransformMatrix(const SceneView& view, const DrawPart& draw)
 }
 
 // S3D_PrepareScaledDrawInstance, S3D_DrawInstanceMeshPart. Linux 0x08171e20, 0x081775f0 | Windows 0x004deac0, 0x004e7430
-MeshTransform prepareMeshTransform(const SceneView& view, const DrawPart& draw,
-                                   const InvertDrawMatrix& invert) {
+MeshTransform prepareMeshTransform(const SceneView& view, const DrawPart& draw) {
     const auto& node = draw.node;
     const bool screen = node.flags2 & InstanceFlag2::ScreenSpace;
     const auto scale = xyz(node.scale);
     const auto position = xyz(node.worldPosition);
     MeshTransform out;
-    auto basis = FloatMatrix::identity();
+    out.basis = FloatMatrix::identity();
     out.world = FloatMatrix::identity();
     for (int axis = 0; axis < 3; ++axis) {
         if (screen && (node.flags2 & InstanceFlag2::UnrotatedScreenQuad)) {
-            basis.row[axis][axis] = out.world.row[axis][axis] = float(node.size);
+            out.basis.row[axis][axis] = out.world.row[axis][axis] = float(node.size);
             continue;
         }
         const float extent =
@@ -160,24 +159,12 @@ MeshTransform prepareMeshTransform(const SceneView& view, const DrawPart& draw,
         for (int j = 0; j < 3; ++j) {
             const float cosine = float(node.worldRotation.rows[axis][j]) * kFixedToFloat;
             out.world.row[axis][j] = cosine * extent;
-            basis.row[axis][j] = screen ? out.world.row[axis][j] : cosine;
+            out.basis.row[axis][j] = screen ? out.world.row[axis][j] : cosine;
         }
         if (!screen) {
             out.world.row[3][axis] = float(position[axis]) * view.scene.systemScale;
         }
     }
-    auto inverseOrIdentity = [&](const FloatMatrix& input) {
-        // ORIGINAL_DEVIATION: The draw calls ignore failure for a singular matrix and upload the
-        // old stack contents. Use identity as a defined substitute for that case.
-        auto result = FloatMatrix::identity();
-        if (invert) {
-            invert(input, result);
-        } else {
-            invertMatrix(input, result);
-        }
-        return result;
-    };
-    out.worldInverseTranspose = transpose(inverseOrIdentity(basis));
     out.view = screen ? FloatMatrix::identity() : view.view;
     out.viewInverse = screen ? out.view : view.viewInverse;
     out.projection = view.projection;
@@ -195,5 +182,17 @@ MeshTransform prepareMeshTransform(const SceneView& view, const DrawPart& draw,
     out.clip = screen ? product(out.world, screenProjection(view, node))
                       : product(preciseModelView(node, view.camera, view.scene.systemScale), out.projection);
     return out;
+}
+
+FloatMatrix MeshTransform::normalMatrix(const InvertDrawMatrix& invert) const {
+    // ORIGINAL_DEVIATION: The draw calls ignore failure for a singular matrix and upload the
+    // old stack contents. Use identity as a defined substitute for that case.
+    auto result = FloatMatrix::identity();
+    if (invert) {
+        invert(basis, result);
+    } else {
+        invertMatrix(basis, result);
+    }
+    return transpose(result);
 }
 } // namespace x3::engine3d

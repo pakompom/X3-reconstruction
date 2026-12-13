@@ -129,16 +129,27 @@ void EffectSystem::collisionImpact(SectorObject& first, const SectorObject& seco
     propagateElements(*target, Kind::Impact, id, &local);
     if (auto* effect = objectEffect(Kind::Impact, shot->id, id, *target, local)) {
         effect->sourceRotation = shot->instance->rotation;
-        effect->source = world_.find(shot->id);
+        setSource(*effect, world_.find(shot->id));
     }
 }
 
+struct EffectSystem::Propagation {
+    std::optional<InstanceVertex> origin;
+    std::vector<InstanceVertex> nearby;
+};
+
 // EO_SpawnEffectsOnModelVertices. Linux 0x08153cc0 | Windows 0x004146a0
 Word EffectSystem::spawnOnVertices(SectorObject& object, Kind kind, Word key, const ElementDefinition& el,
-                                   const Vec3* impact, Word delay) {
+                                   const Vec3* impact, Word delay, Propagation& vertices) {
     auto& root = *object.instance;
-    auto origin = impact ? nearestVertex(data_, root, kEffectVertices, *impact)
-                         : pickRandomVertex(data_, root, kEffectVertices);
+    // Copies of one impact element use the same point and radius. Their effects
+    // attach to the scene independently of the hit model. Keep each random draw.
+    auto& [origin, nearby] = vertices;
+    const bool search = !impact || !origin;
+    if (search) {
+        origin = impact ? nearestVertex(data_, root, kEffectVertices, *impact)
+                        : pickRandomVertex(data_, root, kEffectVertices);
+    }
     if (!origin) {
         return delay;
     }
@@ -159,9 +170,11 @@ Word EffectSystem::spawnOnVertices(SectorObject& object, Kind kind, Word key, co
         return fixedMul(data_.graph.totalSize(root), wrap(std::int64_t(p.steps) * stage));
     };
     // ORIGINAL_BUG: The range search rotates the root-local origin by the selected part's local rotation again.
-    auto nearby =
-        verticesInRange(data_, root, kEffectVertices,
-                        transformByRows(origin->position, origin->node->rotation), 0, radius(stages), 1000);
+    if (search) {
+        nearby = verticesInRange(data_, root, kEffectVertices,
+                                 transformByRows(origin->position, origin->node->rotation), 0, radius(stages),
+                                 1000);
+    }
     for (Word i = 1; i <= stages && !nearby.empty(); ++i) {
         int lo = (el.flags & ElementFlag::Wave) ? radius(i - 1) : 0;
         int hi = radius(i);
@@ -206,9 +219,11 @@ Word EffectSystem::propagateElements(SectorObject& object, Kind kind, Word id, c
             }
             int range = sub(p.maxDelay, p.minDelay);
             int remaining = wrap(std::int64_t(count) * range);
+            Propagation vertices;
             for (int i = 0; i < count; ++i) {
                 delay = add(delay, add(std::min(p.minDelay, p.maxDelay), remaining / count));
-                latest = std::max(latest, spawnOnVertices(object, kind, wrap(1000LL * i), el, impact, delay));
+                latest = std::max(
+                    latest, spawnOnVertices(object, kind, wrap(1000LL * i), el, impact, delay, vertices));
                 remaining = sub(remaining, range);
             }
         }

@@ -214,7 +214,7 @@ bool EffectSystem::update(Effect& e) {
             } else if (d.flags & ElementFlag::Breakup) {
                 if (e.source) {
                     brokeUp = breakupObject(*e.source);
-                    e.source = nullptr;
+                    setSource(e, nullptr);
                 }
                 el.state = ElementState::Finished;
             } else {

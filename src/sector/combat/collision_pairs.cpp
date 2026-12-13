@@ -4,6 +4,7 @@
 #include "sector/sector_world.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <unordered_set>
 
 namespace x3::sector {
@@ -27,6 +28,65 @@ bool boundary(const SectorObject& object) {
 bool outsideBox(const Vec3& a, const Vec3& b, int limit) {
     return wrappingAbs(sub(a.x, b.x)) > limit || wrappingAbs(sub(a.y, b.y)) > limit ||
            wrappingAbs(sub(a.z, b.z)) > limit;
+}
+
+// Keep native list order. Separate arrays and constant bit weights let SSE2 and
+// NEON test several targets at once. All candidates still get the exact box test.
+struct TargetBlock {
+    static constexpr unsigned width = 16;
+    static constexpr int shift = 8;
+    std::int16_t x[width], y[width], z[width], radius[width];
+
+    unsigned candidates(Vec3 p, std::int16_t r) const {
+        static constexpr std::uint16_t bits[] = {1,   2,   4,    8,    16,   32,   64,    128,
+                                                 256, 512, 1024, 2048, 4096, 8192, 16384, 32768};
+        std::uint16_t mask = 0;
+        for (unsigned k = 0; k < width; ++k) {
+            const auto distance = [](std::int16_t a, int b) {
+                return std::int16_t(wrappingAbs(std::int16_t(a - (b >> shift))));
+            };
+            auto d = std::max({distance(x[k], p.x), distance(y[k], p.y), distance(z[k], p.z)});
+            // A wrapped sum means the radius covers the entire coarse range.
+            auto limit = std::int16_t(radius[k] + r);
+            mask |= d <= limit || limit < 0 ? bits[k] : 0;
+        }
+        return mask;
+    }
+};
+
+std::size_t nextCandidate(std::vector<TargetBlock>& blocks, const std::vector<SectorObject*>& group,
+                          std::size_t j, const SectorObject& first) {
+    constexpr unsigned width = TargetBlock::width;
+    constexpr int shift = TargetBlock::shift;
+    // Round each radius outward after splitting the ship limit of 3*(r1+r2)+250000.
+    // Truncating coordinates modulo 2^16 can only shorten their wrapped distance,
+    // including INT_MIN deltas (which become zero). Oversized radii admit every pair.
+    auto radius = [&](int r) {
+        if (first.type == MainType::Ship) {
+            r = add(wrappingProduct(3, r), 125000);
+        }
+        return std::int16_t(std::min(32767u, (unsigned(r) >> shift) + 1));
+    };
+    if (blocks.empty()) {
+        blocks.resize((group.size() + width - 1) / width);
+        for (std::size_t k = 0; k < group.size(); ++k) {
+            const auto* target = group[k];
+            const auto p = target->instance ? target->instance->position : Vec3{};
+            auto& block = blocks[k / width];
+            block.x[k % width] = std::int16_t(p.x >> shift);
+            block.y[k % width] = std::int16_t(p.y >> shift);
+            block.z[k % width] = std::int16_t(p.z >> shift);
+            block.radius[k % width] = radius(target->radius);
+        }
+    }
+    const auto p = first.instance->position;
+    const auto r = radius(first.radius);
+    auto block = j / width;
+    auto mask = blocks[block].candidates(p, r) & (~0u << (j % width));
+    while (!mask && ++block < blocks.size()) {
+        mask = blocks[block].candidates(p, r);
+    }
+    return mask ? block * width + std::countr_zero(mask) : group.size();
 }
 
 bool skipCollisionGroup(MainType type) {
@@ -71,7 +131,7 @@ bool SectorWorld::ignoreCollision(const SectorObject& a, const SectorObject& b) 
             return true;
         }
         const auto* root = a.factoryHub ? &b : &a;
-        auto* p = a.factoryHub ? a.factoryHub : b.factoryHub;
+        SectorObject* p = a.factoryHub ? a.factoryHub : b.factoryHub;
         std::unordered_set<const SectorObject*> seen;
         while (p && p->type == MainType::Factory && seen.insert(p).second) {
             if (p == root) {
@@ -84,7 +144,7 @@ bool SectorWorld::ignoreCollision(const SectorObject& a, const SectorObject& b) 
     if (missile && missile->isFlyingMissile()) {
         const auto* other = missile == &a ? &b : &a;
         if (missile->missileTarget != other) {
-            auto* launcher = missile->missileLauncher;
+            SectorObject* launcher = missile->missileLauncher;
             if (launcher == other) {
                 return true;
             }
@@ -174,6 +234,18 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         }
         return true;
     });
+
+    // Hits and docking notifications can move either actor or run arbitrary Story code.
+    std::array<std::vector<TargetBlock>, 32> bounds;
+    auto invalidate = [&] {
+        for (auto& targets : bounds) {
+            targets.clear();
+        }
+    };
+    auto respond = [&](SectorObject& a, SectorObject& b) {
+        invalidate();
+        collide(a, b);
+    };
     auto bulletPair = [&](SectorObject& bullet, SectorObject& target, SectorObject& first,
                           SectorObject& second) {
         if (bullet.bulletSource == &target) {
@@ -214,7 +286,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         }
         bullet.collisionCenter = instance.collisionCenter;
         computeLocalImpactPosition(bullet, target);
-        collide(first, second);
+        respond(first, second);
     };
     bool stopScan = false;
     const int spaceId = space.id;
@@ -222,6 +294,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                       std::span<const int> args) {
         const auto* first = &a;
         const auto* second = &b;
+        invalidate();
         queueStory(event, method, args);
         // ORIGINAL_BEHAVIOR: A docking, warp or planet notification can move either actor. In that
         // case the game abandons the whole scan, including its normal end-of-frame flag cleanup.
@@ -237,7 +310,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
             planet.flags2 |= SectorObject::CollisionContactThisFrame;
             target.flags2 |= SectorObject::CollisionContactThisFrame;
             if (!(target.flags2 & SectorObject::SkipCollisionResponse)) {
-                collide(planet, target);
+                respond(planet, target);
             }
         } else if (d <= add(inner, 749999) && target.type != MainType::Bullet) {
             if ((target.flags & SectorObject::PlayerObject) &&
@@ -260,6 +333,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                 !notify(planet, target, target.eventObjectId, "MakeDamage", std::array{damage, 0})) {
                 return;
             }
+            invalidate();
             combat.applyDamage(target, planet, damage, -1);
             if (!target.hull && !(target.flags & SectorObject::PendingRemoval)) {
                 if (target.eventObjectId) {
@@ -301,7 +375,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                 shell.flags2 |= SectorObject::CollisionContactThisFrame;
                 ship.flags2 |= SectorObject::CollisionContactThisFrame;
                 if (!(ship.flags2 & SectorObject::SkipCollisionResponse)) {
-                    collide(shell, ship);
+                    respond(shell, ship);
                 }
             }
             return;
@@ -322,7 +396,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                 if (!((a.flags2 | b.flags2) & SectorObject::SkipCollisionResponse)) {
                     int ai = a.id;
                     int bi = b.id;
-                    collide(a, b);
+                    respond(a, b);
                     if (!eligible(find(ai)) || !eligible(find(bi))) {
                         return;
                     }
@@ -382,6 +456,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         // Debris can change type while still linked in its original group, so test it per pair.
         const bool skipOwnGroup =
             type == MainType::Bullet || type == MainType::Special || type == MainType::Asteroid;
+        invalidate();
         auto& firstGroup = space.children[a];
         visitChildren(firstGroup, 0, [&](SectorObject& first, std::size_t i) {
             if (!eligible(&first)) {
@@ -398,7 +473,18 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                     continue;
                 }
                 const auto& secondGroup = space.children[b];
+                // The Hub tests outside its radius. Debris can change type without changing list.
+                const bool scan =
+                    firstGroup.size() >= 32 &&
+                    (type == MainType::Bullet ||
+                     (type == MainType::Ship && other != MainType::Special && other != MainType::Debris));
                 for (std::size_t j = a == b ? i + 1 : 0; j < secondGroup.size();) {
+                    if (scan) {
+                        j = nextCandidate(bounds[b], secondGroup, j, first);
+                        if (j >= secondGroup.size()) {
+                            break;
+                        }
+                    }
                     auto* second = secondGroup[j];
                     if (!eligible(second)) {
                         ++j;

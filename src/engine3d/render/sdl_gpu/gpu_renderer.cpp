@@ -77,6 +77,43 @@ struct Geometry {
     SDL_GPUIndexElementSize indexSize{};
 };
 
+// Mirror the arrays in draw.hlsli. Each stage must fit SDL Vulkan's 4 KiB
+// uniform range. Ship materials and lighting can differ even on identical meshes.
+struct DrawBatch {
+    struct EffectInstance {
+        FloatMatrix clip, world, uv;
+        Float4 eye, fade;
+    };
+
+    struct EffectFragment {
+        FloatMatrix color;
+        Float4 alphaReference;
+    };
+
+    struct ShipVertex {
+        FloatMatrix clip, world, normal, viewInverse, uv;
+        std::array<ShaderLight, 10> lights;
+        Float4 emissive, alpha, fog;
+    };
+
+    struct ShipFragment {
+        FloatMatrix color;
+        ShaderLight lights[2];
+        Float4 glow, diffuse, specular, power, reflection, tint, alphaReference;
+    };
+
+    static_assert(sizeof(EffectInstance) == 224 && sizeof(EffectFragment) == 80);
+    static_assert(sizeof(ShipVertex) == 848 && sizeof(ShipFragment) == 272);
+    std::array<EffectInstance, 8> effects{};
+    EffectFragment effectFragment{};
+    std::array<ShipVertex, 4> vertices{};
+    std::array<ShipFragment, 4> fragments{};
+    unsigned count{};
+    const Geometry* geometry{};
+    PipelineKey key;
+    SDL_GPUTextureSamplerBinding textures[7]{};
+};
+
 struct Quad {
     float left{-1}, top{1}, right{1}, bottom{-1};
     float u0{}, v0{}, u1{1}, v1{1};
@@ -163,6 +200,7 @@ struct GPURenderer::State {
     unsigned faces{};
     SDL_GPUCommandBuffer* commands{};
     SDL_GPURenderPass* pass{};
+    DrawBatch batch;
     SDL_GPUGraphicsPipeline* bound{};
     const Image* passDepth{};
     SDL_GPUSampleCount passSamples{};
@@ -200,8 +238,23 @@ struct GPURenderer::State {
         return commands;
     }
 
+    void flushBatch() {
+        if (!batch.count) {
+            return;
+        }
+        if (batch.key.program == ShaderProgram::AdditiveEffect) {
+            SDL_PushGPUVertexUniformData(commands, 0, batch.effects.data(), sizeof(batch.effects));
+        } else {
+            SDL_PushGPUVertexUniformData(commands, 0, batch.vertices.data(), sizeof(batch.vertices));
+            SDL_PushGPUFragmentUniformData(commands, 0, batch.fragments.data(), sizeof(batch.fragments));
+        }
+        SDL_DrawGPUIndexedPrimitives(pass, batch.geometry->indexCount, batch.count, 0, 0, 0);
+        batch.count = 0;
+    }
+
     void endPass() {
         if (pass) {
+            flushBatch();
             SDL_EndGPURenderPass(std::exchange(pass, nullptr));
             bound = nullptr;
         }
@@ -244,6 +297,7 @@ struct GPURenderer::State {
 #endif
 
     void setViewport(SDL_Rect rect) {
+        flushBatch();
         const SDL_GPUViewport area{float(rect.x), float(rect.y), float(rect.w), float(rect.h), 0, 1};
         SDL_SetGPUViewport(pass, &area);
         // An animated inset can cross a screen edge. Keep its projection and clip only the scissor.
@@ -306,8 +360,9 @@ struct GPURenderer::State {
         setViewport({0, 0, int(scene.width), int(scene.height)});
     }
 
-    void bind(PipelineKey key, const ShaderUniforms& uniforms, SDL_GPUBufferBinding vertices,
-              std::span<const SDL_GPUTextureSamplerBinding> bindings) {
+    void bindResources(PipelineKey key, SDL_GPUBufferBinding vertices,
+                       std::span<const SDL_GPUTextureSamplerBinding> bindings) {
+        flushBatch();
         key.depthTarget = passDepth != nullptr;
         key.samples = passSamples;
         auto* pipeline = pipelines.get(key);
@@ -315,16 +370,75 @@ struct GPURenderer::State {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             bound = pipeline;
         }
+        SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
+        if (!bindings.empty()) {
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), unsigned(bindings.size()));
+        }
+    }
+
+    void bind(PipelineKey key, const ShaderUniforms& uniforms, SDL_GPUBufferBinding vertices,
+              std::span<const SDL_GPUTextureSamplerBinding> bindings) {
+        bindResources(key, vertices, bindings);
         if (shaderBinary(key.program, true, key.features).uniformCount) {
             SDL_PushGPUVertexUniformData(commands, 0, &uniforms, sizeof(uniforms));
         }
         if (shaderBinary(key.program, false, key.features).uniformCount) {
             SDL_PushGPUFragmentUniformData(commands, 0, &uniforms, sizeof(uniforms));
         }
-        SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-        if (!bindings.empty()) {
-            SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), unsigned(bindings.size()));
+    }
+
+    // Merge consecutive draws only. Bind resources immediately so the command buffer
+    // retains them, and flush before changing any state that affects the draw.
+    void drawInstanced(const PipelineKey& key, const Geometry& geometry,
+                       std::span<const SDL_GPUTextureSamplerBinding> textures, const ShaderUniforms& u,
+                       const MaterialPass& material) {
+        const bool effect = key.program == ShaderProgram::AdditiveEffect;
+        auto same = [](auto a, auto b) { return a.texture == b.texture && a.sampler == b.sampler; };
+        auto& b = batch;
+        if (!b.count || b.geometry != &geometry || b.key != key ||
+            !std::equal(textures.begin(), textures.end(), b.textures, same) ||
+            (effect &&
+             (b.effectFragment.color != u.color || b.effectFragment.alphaReference[0] != u.alphaReference))) {
+            bindResources(key, {geometry.vertices.get(), 0}, textures);
+            SDL_GPUBufferBinding indices{geometry.indices.get(), 0};
+            SDL_BindGPUIndexBuffer(pass, &indices, geometry.indexSize);
+            b.geometry = &geometry;
+            b.key = key;
+            std::ranges::copy(textures, b.textures);
+            if (effect) {
+                b.effectFragment = {u.color, {u.alphaReference}};
+                SDL_PushGPUFragmentUniformData(commands, 0, &b.effectFragment, sizeof(b.effectFragment));
+            }
+        } else if (b.count == (effect ? b.effects.size() : b.vertices.size())) {
+            flushBatch();
         }
+        const auto& m = material.uniforms;
+        constexpr unsigned glow = 0, alpha = 1, diffuse = 4, specular = 5, power = 6, reflection = 7,
+                           emissive = 9;
+        if (effect) {
+            b.effects[b.count] = {
+                u.clip, u.world, u.uv, u.viewInverse.row[3], {m[alpha].value[0], u.fogBias, u.fogSlope, 0}};
+        } else {
+            b.vertices[b.count] = {u.clip,
+                                   u.world,
+                                   u.worldInverseTranspose,
+                                   u.viewInverse,
+                                   u.uv,
+                                   u.lights,
+                                   m[emissive].value,
+                                   m[alpha].value,
+                                   {u.fogBias, u.fogSlope, u.lightCount}};
+            b.fragments[b.count] = {u.color,
+                                    {u.lights[0], u.lights[1]},
+                                    m[glow].value,
+                                    m[diffuse].value,
+                                    m[specular].value,
+                                    m[power].value,
+                                    m[reflection].value,
+                                    u.tint,
+                                    {u.alphaReference}};
+        }
+        ++b.count;
     }
 
     void quad(PipelineKey key, const Image& texture, const ShaderUniforms& uniforms, Quad q = {},
@@ -365,6 +479,8 @@ struct GPURenderer::State {
         if (cached.source.lock() == source.bitmap && cached.revision == source.revision) {
             return cached.archiveImage ? *cached.archiveImage : cached.image;
         }
+        // A cycled texture can keep its SDL handle while changing the sampled image.
+        flushBatch();
         if (source.bitmap->ddsSource) {
             // Reading a DAT member can flush the texture cache under memory pressure.
             // Reacquire the entry after the read, even for an unsuccessful upload.
@@ -495,6 +611,7 @@ bool GPURenderer::prepareShaderResources(const RenderFrameOptions& options) {
 
 void GPURenderer::releaseTexture(Word id) {
     if (state_) {
+        state_->flushBatch();
         state_->textures.erase(id);
     }
 }
@@ -629,7 +746,6 @@ void GPURenderer::draw(const SceneView& view, const DrawPart& draw) {
     u.clip = pixelCenterTransform(m.clip, view);
     u.tint = materialQualityColor(draw.node.qualityModifier);
     u.world = m.world;
-    u.worldInverseTranspose = m.worldInverseTranspose;
     u.viewInverse = m.viewInverse;
     u.view = m.view;
     u.projection = m.projection;
@@ -654,6 +770,7 @@ void GPURenderer::draw(const SceneView& view, const DrawPart& draw) {
     const auto& groups = mesh->parts[draw.part].groups;
     auto& geometry = s.geometry(mesh, draw.part);
     MeshPacker packer;
+    bool haveNormalMatrix = false;
     for (std::size_t i = 0; i < groups.size(); ++i) {
         const auto& group = groups[i];
         if (group.empty) {
@@ -689,10 +806,6 @@ void GPURenderer::draw(const SceneView& view, const DrawPart& draw) {
         u.fogBias = material.fogBias;
         u.fogSlope = material.fogSlope;
         u.alphaReference = material.alphaTest ? material.alphaReference : -1;
-        for (unsigned i = 0; i < u.material.size(); ++i) {
-            u.material[i] = material.uniforms[i].value;
-        }
-
         SDL_GPUTextureSamplerBinding bindings[7]{};
         unsigned count = 0;
         auto mask = shaderBinary(key.program, false, key.features).samplerMask;
@@ -722,6 +835,19 @@ void GPURenderer::draw(const SceneView& view, const DrawPart& draw) {
             buffers.indexCount = unsigned(data.indices());
             buffers.indexSize =
                 data.largeIndices ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT;
+        }
+        // Additive effects never transform normals.
+        if (!haveNormalMatrix && key.program != ShaderProgram::AdditiveEffect) {
+            u.worldInverseTranspose = m.normalMatrix();
+            haveNormalMatrix = true;
+        }
+        if (key.program == ShaderProgram::AdditiveEffect || key.program == ShaderProgram::BaseNormalShip ||
+            key.program == ShaderProgram::BaseNormalShipBumpOld) {
+            s.drawInstanced(key, buffers, {bindings, count}, u, material);
+            continue;
+        }
+        for (unsigned i = 0; i < u.material.size(); ++i) {
+            u.material[i] = material.uniforms[i].value;
         }
         s.bind(key, u, {buffers.vertices.get(), 0}, {bindings, count});
         SDL_GPUBufferBinding indices{buffers.indices.get(), 0};

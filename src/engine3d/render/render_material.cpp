@@ -62,8 +62,56 @@ void blend(MaterialState& pass, BlendFactor source, BlendFactor destination) {
     pass.destination = destination;
 }
 
-float& scalar(BoundShaderMaterial& pass, std::string_view name) {
-    return pass.uniform(name)->value[0];
+constexpr decltype(BoundShaderMaterial::uniforms) kUniforms{{
+    {"g_EnableGlow", 1, {0}},
+    {"g_AlphaValue", 1, {1}},
+    {"g_BumpMapStrength", 1, {1}},
+    {"g_NormalDetailStr", 1, {1}},
+    {"g_MatDiffuseStrength", 1, {1}},
+    {"g_MatSpecularStrength", 1, {1}},
+    {"g_MatSpecularPower", 1, {10}},
+    {"g_MatReflectionStrength", 1, {1}},
+    {"g_MatOcclStr", 1, {1}},
+    {"g_MatEmissiveColor", 3, {}},
+    {"g_FresnelExpon", 1, {2}},
+    {"g_MatMinFresnel", 1, {.1f}},
+    {"p_DetailMapBlendWeight", 1, {0}},
+    {"p_TexTiling", 1, {1}},
+    {"g_EnableFog", 0, {}},
+    {"g_bColor_Mixing", 0, {}},
+    {"g_bIsDecalMap", 0, {}},
+    {"g_Color_1", 3, {.31f, .30f, .07f}},
+    {"g_Color_2", 3, {.30f, .28f, .09f}},
+    {"g_Color_3", 3, {.10f, .28f, .30f}},
+    {"g_Color_Lines", 3, {.34f, .29f, 0}},
+    {"g_Color_Highlight", 3, {.6f, .1f, .1f}},
+    {"g_Color_LinesPower", 1, {9}},
+    {"g_Color_HighlightPower", 1, {12}},
+    {"g_Color_Weighting", 1, {.5}},
+    {"g_TexOffsetScale", 2, {}},
+    {"g_TextureAlpha", 1, {1}},
+}};
+
+// Resolve built-in shader names at compile time. Asset parameters still use the dynamic lookup.
+struct UniformSlot {
+    std::size_t index;
+
+    consteval UniformSlot(const char* name) {
+        for (index = 0; index < kUniforms.size(); ++index) {
+            if (kUniforms[index].name == std::string_view(name)) {
+                return;
+            }
+        }
+        throw "Unknown material uniform";
+    }
+};
+
+Float4& uniform(BoundShaderMaterial& pass, UniformSlot slot) {
+    return pass.uniforms[slot.index].value;
+}
+
+float& scalar(BoundShaderMaterial& pass, UniformSlot slot) {
+    return uniform(pass, slot)[0];
 }
 
 const InstanceTexture* animation(const SceneInstance& node, Word texture) {
@@ -338,34 +386,7 @@ MaterialState classicState(unsigned flags) {
     return pass;
 }
 
-BoundShaderMaterial::BoundShaderMaterial()
-    : uniforms{{{"g_EnableGlow", 1, {0}},
-                {"g_AlphaValue", 1, {1}},
-                {"g_BumpMapStrength", 1, {1}},
-                {"g_NormalDetailStr", 1, {1}},
-                {"g_MatDiffuseStrength", 1, {1}},
-                {"g_MatSpecularStrength", 1, {1}},
-                {"g_MatSpecularPower", 1, {10}},
-                {"g_MatReflectionStrength", 1, {1}},
-                {"g_MatOcclStr", 1, {1}},
-                {"g_MatEmissiveColor", 3, {}},
-                {"g_FresnelExpon", 1, {2}},
-                {"g_MatMinFresnel", 1, {.1f}},
-                {"p_DetailMapBlendWeight", 1, {0}},
-                {"p_TexTiling", 1, {1}},
-                {"g_EnableFog", 0, {}},
-                {"g_bColor_Mixing", 0, {}},
-                {"g_bIsDecalMap", 0, {}},
-                {"g_Color_1", 3, {.31f, .30f, .07f}},
-                {"g_Color_2", 3, {.30f, .28f, .09f}},
-                {"g_Color_3", 3, {.10f, .28f, .30f}},
-                {"g_Color_Lines", 3, {.34f, .29f, 0}},
-                {"g_Color_Highlight", 3, {.6f, .1f, .1f}},
-                {"g_Color_LinesPower", 1, {9}},
-                {"g_Color_HighlightPower", 1, {12}},
-                {"g_Color_Weighting", 1, {.5}},
-                {"g_TexOffsetScale", 2, {}},
-                {"g_TextureAlpha", 1, {1}}}} {}
+BoundShaderMaterial::BoundShaderMaterial() : uniforms(kUniforms) {}
 
 MaterialUniform* BoundShaderMaterial::uniform(std::string_view name) {
     return const_cast<MaterialUniform*>(std::as_const(*this).uniform(name));
@@ -443,7 +464,12 @@ SelectedLights selectLightNodes(SceneInstance& node, std::span<SceneInstance* co
         }
     }
     // B3D_CompareLightIntensityDescending. Linux 0x08076570 | Windows 0x004969b0
-    if (selected.count > 1) {
+    if (selected.count == 2) {
+        // CRT shortsort swaps ties too.
+        if (selected.slots[0].intensity <= selected.slots[1].intensity) {
+            std::swap(selected.slots[0], selected.slots[1]);
+        }
+    } else if (selected.count > 2) {
         auto ranked = std::span(selected.slots).first(selected.count);
         auto compare = [](const auto& a, const auto& b) {
             return int(a.intensity < b.intensity) - int(a.intensity > b.intensity);
@@ -599,7 +625,7 @@ MaterialPass materialPass(const DrawPart& draw, const RenderGroup& group, const 
             const auto emissive = m ? m->selfIllumination : global->selfIllumination;
             const auto shininess = m ? m->shininess : global->shininess;
 
-            auto& emission = pass.uniform("g_MatEmissiveColor")->value;
+            auto& emission = uniform(pass, "g_MatEmissiveColor");
             for (int i = 0; i < 3; ++i) {
                 emission[i] = emissive ? emissive * (m ? m->diffuse[i] : global->diffuse[i]) / 25500.f
                               : global ? global->emissive[i] / 255.f

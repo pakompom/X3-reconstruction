@@ -36,7 +36,7 @@ template <class Visitor> bool visitTree(SceneInstance& node, Visitor& visit) {
     return true;
 }
 
-const ModelMesh* meshAt(GameData& data, SceneInstance& instance, int lod) {
+ModelMesh* meshAt(GameData& data, SceneInstance& instance, int lod) {
     auto* body = data.bodies.load(instance.bodyId);
     if (!body || body->meshes.empty() || lod < 0) {
         return nullptr;
@@ -65,13 +65,21 @@ void walkVertices(GameData& data, SceneInstance& root, VertexFilter filter, Vec3
         if (!eligible(instance, filter, false)) {
             return true;
         }
-        const auto* mesh = meshAt(data, instance, filter.lod);
+        auto* mesh = meshAt(data, instance, filter.lod);
         if (!mesh) {
             return true;
         }
+        auto& positions = mesh->effectPositions;
+        if (mesh->effectSize != instance.size || positions.empty()) {
+            positions.resize(mesh->vertices.size());
+            std::ranges::transform(mesh->vertices, positions.begin(), [&](const ModelVertex& vertex) {
+                return scale(unpack(vertex.position), instance.size);
+            });
+            mesh->effectSize = instance.size;
+        }
         Vec3 nodeOrigin = fromLocal(origin, root, instance);
-        for (std::size_t i = 0; i < mesh->vertices.size(); ++i) {
-            Vec3 p = scale(unpack(mesh->vertices[i].position), instance.size);
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            Vec3 p = positions[i];
             Vec3 d = p - nodeOrigin;
             const double dx = coordinate(d.x);
             const double dy = coordinate(d.y);

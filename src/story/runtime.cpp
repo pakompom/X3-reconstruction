@@ -2,10 +2,8 @@
 
 #include "story/commands/asset_commands.hpp"
 #include "story/commands/file_commands.hpp"
-#ifdef X3_STORY_AOT
-#include "story/native/game_natives.hpp"
-#endif
 #include "story/commands/regexp.hpp"
+#include "story/native/game_natives.hpp"
 #include "story/native/native_commands.hpp"
 
 #include <algorithm>
@@ -463,6 +461,21 @@ const Runtime::MethodLookup& Runtime::resolveCall(const Class& type, StringOffse
         if (Opcode(p[0]) == ReserveStack && operand<std::uint16_t>(p + 1) == 1 &&
             Opcode(p[3]) == LoadMember && Opcode(p[6]) == Return) {
             hit.getterMember = operand<std::int16_t>(p + 4);
+        } else if (Opcode(p[0]) == ReserveStack && !program_->compiled) {
+            // A guarded getter may return a field directly on one branch.
+            // Cache the decoded test, never its result or the receiver.
+            const auto index = program_->instructionIndex(entry + 3);
+            if (index != UINT32_MAX) {
+                const auto& ins = program_->instructions;
+                const auto& test = ins[index];
+                if (test.opcode >= TestInteger && test.opcode <= TestGe &&
+                    (test.flags & TestSourceMask) == TestMember && ins[test.target].opcode == LoadMember &&
+                    ins[test.target + 1].opcode == Return) {
+                    hit.getterMember = ins[test.target].slot;
+                    hit.getterReserve = operand<std::uint16_t>(p + 1);
+                    hit.getterTest = index;
+                }
+            }
         }
     }
 #ifdef X3_STORY_AOT
@@ -1008,7 +1021,6 @@ bool Execution::native(PC pc, unsigned id, std::size_t argumentCount) {
     return task.state == TaskState::Ready;
 }
 
-#ifdef X3_STORY_AOT
 void Execution::finishQuery(PC pc) {
     task.pc = pc + 5;
     task.stoppedScheduler = false;
@@ -1016,6 +1028,7 @@ void Execution::finishQuery(PC pc) {
     task.result = {};
 }
 
+#ifdef X3_STORY_AOT
 // The table iteration idiom borrows both arguments and pushes just the
 // integer result. Preserve the normal call when a copy could register data.
 bool Execution::nextKey(PC pc, unsigned key, unsigned table) {
@@ -1039,7 +1052,6 @@ bool Execution::nextKey(PC pc, unsigned key, unsigned table) {
 #endif
 
 bool Execution::nativeArgs(PC pc, unsigned id, unsigned count) {
-#ifdef X3_STORY_AOT
     // These engine queries cannot suspend or re-enter Story. A custom
     // dispatcher still gets every call, even for the same command IDs.
     if (engineDispatch && std::uint16_t(id) == SE && (count == 1 || count == 2) &&
@@ -1077,7 +1089,6 @@ bool Execution::nativeArgs(PC pc, unsigned id, unsigned count) {
         return true;
     }
 general:
-#endif
     stack.emplace_back(Integer(count));
     return native(pc, id, count);
 }
@@ -1115,11 +1126,22 @@ Execution::PC Execution::callMethod(PC pc, Opcode opcode, unsigned argument, boo
         return pc + 5;
     }
 
-    // A zero-argument integer field getter cannot suspend. Keep the actual call frame
-    // for stepping and whenever its ReserveStack 1 would grow the modeled allocation.
+    // Preserve the full frame for stepping, stack growth and any test
+    // that could do more than read an integer field.
+    auto passesGuard = [&] {
+        if (lookup->getterTest == UINT32_MAX) {
+            return true;
+        }
+        const auto& test = script.instructions[lookup->getterTest];
+        if (!task.receiver || !task.receiver->alive || std::size_t(test.slot) >= receiver->variables.size()) {
+            return false;
+        }
+        auto taken = testInteger(test.opcode, TestMember, test.slot, test.argument, stack, receiver);
+        return taken && *taken != bool(test.flags & TestJumpFalse);
+    };
     if (!singleStep && method && lookup->getterMember >= 0 && !argumentCount &&
-        stack.fits(task.capacity, explicitObject ? 6 : 7) &&
-        std::size_t(lookup->getterMember) < receiver->variables.size()) {
+        stack.fits(task.capacity, lookup->getterReserve + (explicitObject ? 5 : 6)) &&
+        std::size_t(lookup->getterMember) < receiver->variables.size() && passesGuard()) {
         const Value& member = receiver->variables[lookup->getterMember];
         if (auto n = member.getIf<Integer>()) {
             if (explicitObject) {
@@ -1430,12 +1452,12 @@ template <bool singleStep> TaskState Runtime::execute(Task& task, const NativeDi
     StackCursor stack = task.stack;
     SavePosition saveOnExit{task.stack, stack};
     Execution frame{*this, task, dispatch, script, globals, stack};
+    auto engine = dispatch.target<std::reference_wrapper<GameNatives>>();
+    frame.engineDispatch = engine && engine->get().owns(*this);
 #ifdef X3_STORY_AOT
     // A debugger can stop between two operations folded into one native
     // expression. Finish that run with the single-instruction decoder.
     if (!singleStep && script.compiled && !std::exchange(task.stepped, false)) {
-        auto engine = dispatch.target<std::reference_wrapper<GameNatives>>();
-        frame.engineDispatch = engine && engine->get().owns(*this);
         auto pc = task.pc;
         for (;;) {
             if (pc >= script.code.size()) {
@@ -1754,31 +1776,25 @@ template <bool singleStep> TaskState Runtime::execute(Task& task, const NativeDi
             }
             break;
         case LoadLocalRun:
-        case CallNativeArgs:
-        case CallNative: {
-            std::size_t argumentCount;
-            if (opcode != CallNative) {
-                const auto* count = &instruction + instruction.flags;
-                for (auto* load = &instruction; load != count; ++load) {
-                    stack.pushCopy(localSlot(stack, load->slot));
-                }
-                if (opcode == LoadLocalRun) {
-                    ip = count;
-                    break;
-                }
-                argumentCount = count->argument;
-                stack.emplace_back(Integer(argumentCount));
-                ip = count + 2;
-            } else {
-                argumentCount = std::size_t(asCount(stack.atDepth()));
+        case CallNativeArgs: {
+            const auto* count = &instruction + instruction.flags;
+            for (auto* load = &instruction; load != count; ++load) {
+                stack.pushCopy(localSlot(stack, load->slot));
             }
-            const auto& call = ip[-1];
-
-            if (!frame.native(call.pc, call.argument, argumentCount)) {
-                return task.state;
+            ip = count;
+            if (opcode == CallNativeArgs) {
+                ip += 2;
+                if (!frame.nativeArgs(count[1].pc, count[1].argument, count->argument)) {
+                    return task.state;
+                }
             }
             break;
         }
+        case CallNative:
+            if (!frame.nativeStack(instruction.pc, instruction.argument)) {
+                return task.state;
+            }
+            break;
         case CallRoot:
         case CallAtPc:
             frame.call(ip->pc, opcode == CallRoot);

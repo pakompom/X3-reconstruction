@@ -296,7 +296,7 @@ std::optional<NativeResult> SectorWorld::dispatch(std::uint16_t code, std::span<
     const bool isSpace = object && object->type == MainType::Space;
     auto otherObject = [&] { return find(arguments[1]); };
     auto vectorArg = [&](unsigned i) { return Vec3{arguments[i], arguments[i + 1], arguments[i + 2]}; };
-    auto destination = [&]() -> SectorObject** {
+    auto destination = [&]() -> ObjectLink* {
         if (isShip) {
             return &object->courseTarget;
         }

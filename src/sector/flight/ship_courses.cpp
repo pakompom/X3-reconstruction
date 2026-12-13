@@ -51,7 +51,7 @@ void SectorWorld::resetWarp(SectorObject& ship) {
 // Linux 0x08112400 | Windows 0x0045c810 (Sector_UpdateObjectCourses ship switch)
 void SectorWorld::updateShipCourse(SectorObject& ship, SectorObject& space, int frameDeltaMs) {
     auto& flightState = ship.flight;
-    auto* target = ship.courseTarget;
+    SectorObject* target = ship.courseTarget;
     auto& goal = ship.coursePosition;
     switch (flightState.course) {
     case Spin:

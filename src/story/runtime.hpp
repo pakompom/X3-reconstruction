@@ -748,6 +748,8 @@ private:
         StringOffset name{};
         const Symbol* method{};
         std::int16_t getterMember = -1;
+        std::uint16_t getterReserve = 1;
+        std::uint32_t getterTest = UINT32_MAX;
         aot::Scalar scalar = nullptr;
     };
 

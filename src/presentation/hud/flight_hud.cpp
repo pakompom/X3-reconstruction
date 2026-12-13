@@ -153,7 +153,7 @@ void Cockpits::Impl::updateLandingIndicators(Cockpit& cockpit, sector::SectorObj
         bodies.hide(warning);
         start = now;
     }
-    auto* station = ship.courseTarget;
+    sector::SectorObject* station = ship.courseTarget;
     int port = ship.dockPortIndex;
     auto* def = landing && station && station->type >= MainType::Dock && station->type <= MainType::Ship
                     ? game.world.dockDefinition(*station, port)

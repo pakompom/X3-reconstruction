@@ -44,7 +44,11 @@ public:
     void destroy(SceneInstance& instance);
 
     bool setBody(SceneInstance& instance, Word body);
-    static Word totalSize(SceneInstance& instance, bool skipUnflagged = false);
+
+    static Word totalSize(SceneInstance& node, bool skipUnflagged = false) {
+        return node.totalSize >= 0 ? node.totalSize : computeTotalSize(node, skipUnflagged);
+    }
+
     void setSize(SceneInstance& instance, Word size);
     void setScale(SceneInstance& instance, Vec3 scale);
     void setIcon(SceneInstance& instance, Word atlas, Word icon);
@@ -103,6 +107,7 @@ public:
     std::function<void(Word, Word)> stopSound;
 
 private:
+    static Word computeTotalSize(SceneInstance& node, bool skipUnflagged);
     JobScene* allocateScene(Word savedId);
     SceneInstance* allocateInstance(Word savedId, bool camera);
     void releaseLensflares(Word instance);

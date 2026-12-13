@@ -348,7 +348,7 @@ bool SectorWorld::avoidancePath(SectorObject& ship, SectorObject& object, int di
         if (dist > add(add(sum, closing), margin)) {
             return false;
         }
-        auto* target = ship.courseTarget;
+        SectorObject* target = ship.courseTarget;
         if (course == CollectDebris && object.type == MainType::Asteroid && object.creationParent && target &&
             target->creationParent && target->instance) {
             if (dist > add(sum, closing)) {
@@ -491,7 +491,7 @@ void SectorWorld::updateAvoidCourse(SectorObject& ship) {
     int live = 0;
     SceneInstance* hit = nullptr;
     for (int i = 0; i < std::min(5, ship.closeObjectCount); ++i) {
-        auto* obstacle = ship.closeObjects[i];
+        SectorObject* obstacle = ship.closeObjects[i];
         if (!obstacle || !obstacle->instance) {
             continue;
         }

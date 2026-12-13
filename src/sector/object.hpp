@@ -80,6 +80,24 @@ struct FlightState {
 
 struct SectorObject;
 
+// Only objects that have been the target of an incoming link can need the recursive
+// clearReferences walk. Keep the mark even when a link is later reassigned.
+class ObjectLink {
+public:
+    ObjectLink& operator=(SectorObject* target);
+
+    operator SectorObject*() const {
+        return target_;
+    }
+
+    SectorObject* operator->() const {
+        return target_;
+    }
+
+private:
+    SectorObject* target_{};
+};
+
 struct DockPort {
     enum Flag : int {
         ShipEntering = 1 << 0,
@@ -114,10 +132,11 @@ struct LaserState {
 struct BulletState {
     enum Flag : std::uint32_t { BeamContact = 1u << 0, ChargingAtMuzzle = 1u << 1, ChargeReleased = 1u << 2 };
 
-    SectorObject* laser{};
+    ObjectLink laser;
+    int firingLaserId{};
 
     std::uint32_t flags{};
-    SectorObject* lastHit{};
+    ObjectLink lastHit;
     int created{};
     int chargeDeadline{};
     int chargedDamage{};
@@ -148,7 +167,7 @@ struct TurretState {
     int earliestCompletion{};
     int timeout{};
     int aimMode{};
-    SectorObject* target{};
+    ObjectLink target;
 };
 
 // Runtime fields used by the recovered sector routines. Each child list omits its native end sentinel.
@@ -236,14 +255,16 @@ struct SectorObject {
     std::int32_t courseTimeout{};
     std::int32_t courseInterval{};
     bool courseHasTimeout{};
+    bool mayBeReferenced{};
+    bool hasParticleEmitters{};
 
     SectorObject* creationParent{};
-    SectorObject* attachmentOwner{};
-    SectorObject* courseTarget{};
-    SectorObject* cameraTarget{};
-    SectorObject* cameraSource{};
-    SectorObject* factoryHub{};
-    std::array<SectorObject*, 7> gatePassages{};
+    ObjectLink attachmentOwner;
+    ObjectLink courseTarget;
+    ObjectLink cameraTarget;
+    ObjectLink cameraSource;
+    ObjectLink factoryHub;
+    std::array<ObjectLink, 7> gatePassages{};
 
     std::vector<DockPort> dockPorts;
     engine3d::Vec3 courseParameters{};
@@ -278,7 +299,7 @@ struct SectorObject {
     std::array<int, 7> gateExpiry{};
     engine3d::SceneInstance* externalCamera{};
 
-    std::array<SectorObject*, 5> closeObjects{};
+    std::array<ObjectLink, 5> closeObjects{};
     std::array<int, 5> closeDistances{};
 
     int closeObjectCount{};
@@ -312,8 +333,8 @@ struct SectorObject {
     std::uint32_t hostileGroups{};
     bool adoptOtherHostility{};
 
-    SectorObject* missileLauncher{};
-    SectorObject* missileTarget{};
+    ObjectLink missileLauncher;
+    ObjectLink missileTarget;
     bool missileHasAimPoint{};
     bool missileSteerHold{};
     std::int16_t missileField04{};
@@ -321,7 +342,7 @@ struct SectorObject {
     int missileSteerResume{};
     engine3d::Vec3 missileAimPoint{};
 
-    SectorObject* bulletSource{};
+    ObjectLink bulletSource;
     std::int32_t missileLaunchTime{};
     std::int32_t bulletExpires{};
     std::int16_t missileLaunchIndex{};
@@ -330,8 +351,8 @@ struct SectorObject {
     engine3d::SceneInstance* tractorBeam{};
     engine3d::Vec3 tractorLocalPosition{};
     int tractorLinkDistance{};
-    SectorObject* tractorSource{};
-    SectorObject* tractorTarget{};
+    ObjectLink tractorSource;
+    ObjectLink tractorTarget;
 
     std::array<std::vector<SectorObject*>, 32> children;
 
@@ -373,5 +394,13 @@ struct SectorObject {
     engine3d::Vec3 instanceScale{65536, 65536, 65536};
     engine3d::Vec3 collisionCenter{};
 };
+
+inline ObjectLink& ObjectLink::operator=(SectorObject* target) {
+    if (target) {
+        target->mayBeReferenced = true;
+    }
+    target_ = target;
+    return *this;
+}
 
 } // namespace x3::sector

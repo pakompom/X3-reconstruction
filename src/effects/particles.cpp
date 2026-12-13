@@ -52,18 +52,21 @@ Word interpolateSpeed(Word lo, Word hi, Word speed) {
 
 // EO_FindParticleEmitter / EO_FindOrCreateParticleEmitter. Linux 0x08152a30 / 0x081527f0 | Windows 0x00413640
 void Particles::attach(sector::SectorObject& owner, int attachment, int type, Vec3 pos, int now) {
-    if (auto it = std::ranges::find_if(
-            systems_, [&](auto& s) { return s.owner == &owner && s.attachment == attachment; });
-        it != systems_.end()) {
-        // ORIGINAL_BEHAVIOR: A reused attachment updates only its position, even when its particle type differs.
-        it->local = pos;
-        return;
+    if (owner.hasParticleEmitters) {
+        for (auto& s : systems_) {
+            if (s.owner == &owner && s.attachment == attachment) {
+                // ORIGINAL_BEHAVIOR: Reusing an attachment changes only its position.
+                s.local = pos;
+                return;
+            }
+        }
     }
     if (!owner.instance || type < 0 || std::size_t(type) >= data_.rendering.particles.size()) {
         return;
     }
     auto& sys = systems_.emplace_back();
     sys.owner = &owner;
+    owner.hasParticleEmitters = true;
     sys.attachment = attachment;
     sys.type = type;
     sys.local = pos;
@@ -78,6 +81,12 @@ void Particles::attach(sector::SectorObject& owner, int attachment, int type, Ve
 
 // Linux 0x08157400 / 0x081550d0 | Windows 0x00417600 / 0x00415490
 void Particles::remove(sector::SectorObject& owner, int temporaryType) {
+    if (!owner.hasParticleEmitters) {
+        return;
+    }
+    if (temporaryType < 0) {
+        owner.hasParticleEmitters = false;
+    }
     systems_.remove_if([&](auto& s) {
         if (s.owner != &owner || (temporaryType >= 0 && s.attachment < kFirstTemporaryAttachment)) {
             return false;

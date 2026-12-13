@@ -10,10 +10,13 @@ namespace x3::sector {
 using namespace engine3d;
 
 namespace {
+bool containerType(MainType type) {
+    return type == MainType::Space || type == MainType::Ship || type == MainType::WarpGate ||
+           type == MainType::Dock || type == MainType::Factory;
+}
+
 bool hasChildLists(const SectorObject& object) {
-    return object.type == MainType::Space || object.type == MainType::Ship ||
-           object.type == MainType::WarpGate || object.type == MainType::Dock ||
-           object.type == MainType::Factory || (object.flags & SectorObject::DockingFacilities);
+    return containerType(object.type) || object.hasDockingFacilities();
 }
 }
 
@@ -347,7 +350,7 @@ void SectorWorld::setGroup(SectorObject& object, int value) {
 
 // Linux 0x08107b20 | Windows 0x00453e00
 void SectorWorld::clearReferences(SectorObject& object, SectorObject& removed, bool preserve) {
-    auto clear = [&](SectorObject*& ref) {
+    auto clear = [&](auto& ref) {
         if (ref == &removed) {
             ref = nullptr;
         }
@@ -394,7 +397,7 @@ void SectorWorld::clearReferences(SectorObject& object, SectorObject& removed, b
         }
         break;
     case MainType::WarpGate:
-        for (auto*& ref : object.gatePassages) {
+        for (auto& ref : object.gatePassages) {
             clear(ref);
         }
         break;
@@ -414,7 +417,22 @@ void SectorWorld::clearReferences(SectorObject& object, SectorObject& removed, b
 // Linux 0x08107e40 | Windows 0x00454190
 void SectorWorld::dropReferences(SectorObject& removed, bool preserve) {
     for (auto* root : roots_) {
-        clearReferences(*root, removed, preserve);
+        if (removed.mayBeReferenced) {
+            clearReferences(*root, removed, preserve);
+        } else if (int slot = removed.bullet.firingLaserId) {
+            // Only the firing slot can still point here. Clear it on the same
+            // root's turn as the recursive walk, even if the ship has docked.
+            if (auto* laser = find(slot);
+                laser && laser->type == MainType::Laser && laser->laser.projectile == &removed) {
+                auto* owner = laser;
+                while (owner->parent && containerType(owner->parent->type)) {
+                    owner = owner->parent;
+                }
+                if (owner == root) {
+                    laser->laser.projectile = nullptr;
+                }
+            }
+        }
         if (root->creationParent == &removed) {
             root->creationParent = nullptr;
             if (root->eventObjectId) {

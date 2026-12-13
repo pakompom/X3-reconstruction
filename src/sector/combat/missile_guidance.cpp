@@ -62,7 +62,7 @@ void SectorWorld::decoupleMissile(SectorObject& missile, int cutId) {
     if (!cut) {
         return;
     }
-    auto* target = missile.missileTarget;
+    SectorObject* target = missile.missileTarget;
     auto* old = missile.instance;
     auto* shell = data.graph.createInstance();
     shell->worldPosition = old->worldPosition;
@@ -149,8 +149,8 @@ void SectorWorld::updateMissileCourse(SectorObject& missile, SectorObject& space
     auto release = [&] {
         decoupleMissile(missile, add(m.scene.id ? *m.scene.id : data.models.cutId(m.scene.name), 1));
     };
-    auto* launcher = missile.missileLauncher;
-    auto* target = missile.missileTarget;
+    SectorObject* launcher = missile.missileLauncher;
+    SectorObject* target = missile.missileTarget;
     if (m.seeksEnemy() && launcher &&
         (!target ||
          (relation(*launcher, target) >= 0 && !(target->type == MainType::Natural && !target->subtype)))) {

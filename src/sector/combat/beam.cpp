@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <vector>
 
 namespace x3::sector {
 using types::Bullet;
@@ -11,7 +12,7 @@ using namespace engine3d;
 
 namespace {
 bool setBeamOrigin(SectorObject& bullet) {
-    auto* source = bullet.bulletSource;
+    SectorObject* source = bullet.bulletSource;
     if (!source || !source->hasInstance) {
         return false;
     }
@@ -98,32 +99,36 @@ void SectorWeapons::updateArcGeometry(SectorObject& bullet) {
     Vec3 tip{};
     Euler segmentAngles{};
     std::size_t nextChild = 0;
+    // Building the segments only changes the scene graph. Each link can search
+    // the same ordered positions without walking the sector's projectiles again.
+    std::vector<Vec3> candidates;
+    for (const auto& list : bullet.parent->children) {
+        for (auto* candidate : list) {
+            if (candidate && candidate != &bullet && !(candidate->flags & SectorObject::BulletObject)) {
+                candidates.push_back(candidate->instancePosition);
+            }
+        }
+    }
     bool seeking = true;
     for (int n = 0; n < 20; ++n) {
         int halfLength = 10000;
         if (seeking) {
             Vec3 pivot = bullet.instancePosition + transformByColumns(tip, bullet.flight.orientation);
             int best = std::numeric_limits<int>::max();
-            SectorObject* target = nullptr;
+            const Vec3* target = nullptr;
             // ORIGINAL_BEHAVIOR: Every link searches along the root's forward axis. The selected
             // object's range is its largest coordinate difference, including the firing ship.
-            for (const auto& list : bullet.parent->children) {
-                for (auto* candidate : list) {
-                    if (!candidate || candidate == &bullet ||
-                        (candidate->flags & SectorObject::BulletObject)) {
-                        continue;
-                    }
-                    Vec3 offset = candidate->instancePosition - pivot;
-                    int d = maxAbs(offset);
-                    if (d < range && d < best &&
-                        dot(engine3d::forwardAxis(bullet.flight.orientation), normalize(offset)) > 52428) {
-                        best = d;
-                        target = candidate;
-                    }
+            for (const auto& candidate : candidates) {
+                Vec3 offset = candidate - pivot;
+                int d = maxAbs(offset);
+                if (d < range && d < best &&
+                    dot(engine3d::forwardAxis(bullet.flight.orientation), normalize(offset)) > 52428) {
+                    best = d;
+                    target = &candidate;
                 }
             }
             if (target) {
-                Vec3 offset = target->instancePosition - pivot;
+                Vec3 offset = *target - pivot;
                 int d = length(offset);
                 Vec3 local = transformByRows(offset, bullet.flight.orientation);
                 segmentAngles =

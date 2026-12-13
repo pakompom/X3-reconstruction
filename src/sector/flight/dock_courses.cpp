@@ -197,7 +197,7 @@ void SectorWorld::updateHangarClearance(SectorObject& ship, SectorObject& dockOw
 // Linux 0x08112400 | Windows 0x0045c810 (container entry and final dock alignment)
 void SectorWorld::updateDockCourse(SectorObject& ship, int frameDeltaMs) {
     auto& flightState = ship.flight;
-    auto* target = ship.courseTarget;
+    SectorObject* target = ship.courseTarget;
     if (flightState.course == ClearHangar && (ship.flags & 0x08000404)) {
         return;
     }

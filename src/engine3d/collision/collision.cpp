@@ -251,6 +251,11 @@ void inheritContact(SceneInstance& parent, const SceneInstance& child) {
     parent.collisionCenter = transformByColumns(child.collisionCenter, child.rotation) + offset;
 }
 
+bool hasCollisionBox(const SceneInstance& node) {
+    return (node.flags & (InstanceFlag::CollisionBox | InstanceFlag::DisableMeshCollision)) ==
+           InstanceFlag::CollisionBox;
+}
+
 struct InstanceQuery {
     SceneGraph& graph;
     BodyStore& bodies;
@@ -263,10 +268,12 @@ struct InstanceQuery {
         if (add(ar, br) <= extentBetween(a, b)) {
             return 0;
         }
-        if ((a.flags & (InstanceFlag::CollisionBox | InstanceFlag::DisableMeshCollision)) ==
-                InstanceFlag::CollisionBox &&
-            (b.flags & (InstanceFlag::CollisionBox | InstanceFlag::DisableMeshCollision)) ==
-                InstanceFlag::CollisionBox) {
+        return intersectOverlapping(a, b, ar, br, firstHit, secondHit);
+    }
+
+    Word intersectOverlapping(SceneInstance& a, SceneInstance& b, Word ar, Word br, SceneInstance*& firstHit,
+                              SceneInstance*& secondHit) {
+        if (hasCollisionBox(a) && hasCollisionBox(b)) {
             auto* ma = bodies.load(a.bodyId);
             if (!ma) {
                 return 0;
@@ -286,14 +293,24 @@ struct InstanceQuery {
                 }
             }
         }
+        // A decorative leaf can never hit any part of a. Only skip the traversal when it
+        // cannot populate lazy size caches in a's subtree.
+        const bool flat = !b.children.empty() && std::ranges::all_of(a.children, [](auto* node) {
+            return node->totalSize >= 0 && node->children.empty();
+        });
         for (auto* child : b.children) {
-            if (intersect(a, *child, firstRadius, 0, firstHit, secondHit)) {
+            auto radius = graph.totalSize(*child);
+            if (add(ar, radius) > extentBetween(a, *child) &&
+                !(flat && !hasCollisionBox(*child) && child->children.empty()) &&
+                intersectOverlapping(a, *child, ar, radius, firstHit, secondHit)) {
                 inheritContact(b, *child);
                 return 1;
             }
         }
         for (auto* child : a.children) {
-            if (intersect(*child, b, 0, secondRadius, firstHit, secondHit)) {
+            auto radius = graph.totalSize(*child);
+            if (add(radius, br) > extentBetween(*child, b) &&
+                intersectOverlapping(*child, b, radius, br, firstHit, secondHit)) {
                 inheritContact(a, *child);
                 return 1;
             }
@@ -307,8 +324,7 @@ struct InstanceQuery {
             return nullptr;
         }
         SceneInstance* result = nullptr;
-        if ((b.flags & (InstanceFlag::CollisionBox | InstanceFlag::DisableMeshCollision)) ==
-            InstanceFlag::CollisionBox) {
+        if (hasCollisionBox(b)) {
             auto* mesh = bodies.load(b.bodyId);
             if (!mesh) {
                 return nullptr;

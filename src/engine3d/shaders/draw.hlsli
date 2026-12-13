@@ -21,7 +21,61 @@ struct Light {
     float4 attenuation;
 };
 
-// See ShaderUniforms. SDL GPU assigns vertex and fragment constants to different spaces.
+// See DrawBatch and ShaderUniforms. Ship instances share textures but carry
+// independent transforms, primary lights and material values into the pixel shader.
+#ifdef Ship
+static uint drawID;
+#ifdef VERTEX
+struct ShipVertex {
+    row_major float4x4 clipTransform;
+    row_major float4x4 world;
+    row_major float4x4 worldInverseTranspose;
+    row_major float4x4 viewInverse;
+    row_major float4x4 uvTransform;
+    Light lights[10];
+    float4 emissive;
+    float4 alpha;
+    float fogBias, fogSlope, lightCount, padding;
+};
+cbuffer Draw : register(b0, space1) {
+    ShipVertex instances[4];
+};
+#else
+struct ShipFragment {
+    row_major float4x4 colorCorrection;
+    Light lights[2];
+    float4 glow;
+    float4 diffuseStrength, specularStrength, specularPower, reflectionStrength;
+    float4 tint;
+    float alphaReference;
+};
+cbuffer Draw : register(b0, space3) {
+    ShipFragment instances[4];
+};
+#endif
+#define PARAM(x) instances[drawID].x
+#else
+#define PARAM(x) x
+#endif
+#ifdef AdditiveEffect
+#ifdef VERTEX
+struct EffectInstance {
+    row_major float4x4 clipTransform;
+    row_major float4x4 world;
+    row_major float4x4 uvTransform;
+    float4 eye;
+    float4 fade;
+};
+cbuffer Draw : register(b0, space1) {
+    EffectInstance instances[8];
+};
+#else
+cbuffer Draw : register(b0, space3) {
+    row_major float4x4 colorCorrection;
+    float alphaReference;
+};
+#endif
+#elif !defined(Ship)
 #ifdef VERTEX
 cbuffer Draw : register(b0, space1) {
 #else
@@ -73,9 +127,13 @@ cbuffer Draw : register(b0, space3) {
     float alphaReference;
     float4 tint;
 };
+#endif
 
 struct Interpolants {
     float4 position : SV_Position;
+#ifdef Ship
+    nointerpolation uint drawIndex : TEXCOORD6;
+#endif
 #ifdef Overlay
     float4 color : TEXCOORD0;
     float2 uv : TEXCOORD1;

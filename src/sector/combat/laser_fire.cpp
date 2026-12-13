@@ -315,7 +315,7 @@ void SectorWeapons::disconnectTractor(SectorObject& source) {
         }
         source.hasTractorBeam = false;
     }
-    if (auto* target = source.tractorTarget) {
+    if (SectorObject* target = source.tractorTarget) {
         target->flight.speedLimit = -1;
         if (!target->flight.courseStage) {
             host.queueStory(target->eventObjectId, "SetTractorTarget", std::array<int, 1>{0});
@@ -325,7 +325,7 @@ void SectorWeapons::disconnectTractor(SectorObject& source) {
         target->tractorSource = nullptr;
         source.tractorTarget = nullptr;
     }
-    if (auto* previous = source.tractorSource) {
+    if (SectorObject* previous = source.tractorSource) {
         source.tractorSource = nullptr;
         if (previous != &source) {
             disconnectTractor(*previous);
@@ -443,6 +443,7 @@ int SectorWeapons::fireLasers(SectorObject& ship, SectorObject* target, int turr
         b->group = ship.group;
         b->bullet.laser = laser;
         int late = sub(now, laser->laser.nextShotTime);
+        b->bullet.firingLaserId = laser->id;
         laser->laser.projectile = b;
         b->instancePosition = muzzle->worldPosition;
         if (type.flags & (Bullet::Charged | Bullet::Continuous)) {

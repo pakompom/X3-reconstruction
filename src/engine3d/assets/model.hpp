@@ -94,6 +94,9 @@ struct ModelMesh {
     std::vector<std::vector<BoneWeight>> weights;
     Word maxBonesPerVertex{};
     Vec3 maxExtent{};
+    // Impact queries repeatedly sample the same mesh at the same instance size.
+    Word effectSize{};
+    std::vector<Vec3> effectPositions;
 };
 
 // IDs returned by S3D_ClassifyEffectParameter. The seven material texture IDs are consecutive.

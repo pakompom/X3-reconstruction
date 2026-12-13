@@ -3,6 +3,8 @@
 #include "definitions.hpp"
 #include "particles.hpp"
 
+#include <unordered_map>
+
 namespace x3::sector {
 class SectorWorld;
 }
@@ -96,6 +98,9 @@ private:
     GameData& data_;
     audio::SoundSystem& sound_;
     std::list<Effect> active_;
+    // Keep global update order in active_ and the same creation order within each owner's effects.
+    std::unordered_map<SectorObject*, std::vector<std::list<Effect>::iterator>> byOwner_;
+    std::unordered_map<SectorObject*, std::vector<Effect*>> bySource_;
     std::list<RelativeExplosion> relative_;
     Word now_{};
     Word delta_{};
@@ -104,12 +109,14 @@ private:
     std::uint32_t renderFlags2_{};
     Effect* create(Kind, Word key, Word def, SectorObject&, SectorObject* source, Word story, Word debrisCut,
                    Vec3 pos, Word delay, const Basis* rotation = nullptr);
+    void setSource(Effect&, SectorObject*);
     void free(Effect&);
     void playLocal(Word, const SceneInstance*);
     bool update(Effect&);
     Word propagateElements(SectorObject&, Kind, Word def, const Vec3* impact);
+    struct Propagation;
     Word spawnOnVertices(SectorObject&, Kind, Word key, const ElementDefinition&, const Vec3* impact,
-                         Word delay);
+                         Word delay, Propagation&);
     bool breakupObject(SectorObject&);
     void updateRelative();
     void updateActive();

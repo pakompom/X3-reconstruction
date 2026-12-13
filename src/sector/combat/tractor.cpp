@@ -65,7 +65,7 @@ void SectorWorld::connectTractor(SectorObject& source, SectorObject& target, Vec
 
 // Linux 0x08107780 | Windows 0x00453b40
 void SectorWorld::updateTractorLink(SectorObject& source) {
-    auto* target = source.tractorTarget;
+    SectorObject* target = source.tractorTarget;
     auto* beam = source.tractorBeam;
     if (!beam || !target || !target->instance || !source.instance) {
         return;
@@ -93,7 +93,7 @@ void SectorWorld::updateTractorLink(SectorObject& source) {
 
 // Linux 0x08112400 | Windows 0x0045c810 (tractor spring and torque)
 void SectorWorld::applyTractorForce(SectorObject& source, int dt) {
-    auto* target = source.tractorTarget;
+    SectorObject* target = source.tractorTarget;
     if (!target || !source.instance || !target->instance || !source.parent ||
         target->parent != source.parent || !(target->flags & SectorObject::PlayerObject)) {
         weapons.disconnectTractor(source);

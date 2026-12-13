@@ -56,20 +56,15 @@ bool setBodySound(BodyStore& bodies, SceneInstance& node, int id) {
 // B3D_SortInstanceDrawList. Linux 0x08075370 | Windows 0x00495cd0
 void SceneSound::sortByPriority(JobScene& scene) {
     auto& nodes = scene.instances;
-    bool sawSound = false;
-    std::size_t firstSound{};
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-        auto& node = *nodes[i];
-        if (node.soundId <= 0) {
-            // ORIGINAL_BEHAVIOR: Silent entries following the first sound are prepended in reverse
-            // traversal order. This reorders the scene's actual instance list for future passes.
-            if (sawSound) {
-                std::rotate(nodes.begin(), nodes.begin() + i, nodes.begin() + i + 1);
-            }
-            ++firstSound;
-            continue;
-        }
-        sawSound = true;
+    // Silent nodes after the first sound move to the front in reverse order.
+    // Keep the original silent prefix and the order of equal-priority sounds.
+    auto silent = [](auto* node) { return node->soundId <= 0; };
+    auto first = std::find_if_not(nodes.begin(), nodes.end(), silent);
+    auto sounds = std::stable_partition(first, nodes.end(), silent);
+    std::reverse(first, sounds);
+    std::rotate(nodes.begin(), first, sounds);
+    for (auto it = sounds; it != nodes.end(); ++it) {
+        auto& node = **it;
         Word distance = length(node.cameraPosition);
         Word size = node.totalSize < 0 ? graph_.totalSize(node) : node.totalSize;
         node.soundPriority = 0;
@@ -84,7 +79,7 @@ void SceneSound::sortByPriority(JobScene& scene) {
             node.soundPriority = static_cast<Word>(std::int64_t(node.soundVolume) / divisor);
         }
     }
-    std::stable_sort(nodes.begin() + firstSound, nodes.end(),
+    std::stable_sort(sounds, nodes.end(),
                      [](auto* a, auto* b) { return a->soundPriority > b->soundPriority; });
 }
 

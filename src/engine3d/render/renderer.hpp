@@ -98,17 +98,20 @@ struct DrawPart {
 
 FloatMatrix instanceTransformMatrix(const SceneView& view, const DrawPart& draw);
 
+using InvertDrawMatrix = std::function<bool(const FloatMatrix&, FloatMatrix&)>;
+
 struct MeshTransform {
     FloatMatrix world;
-    FloatMatrix worldInverseTranspose;
+    FloatMatrix basis;
     FloatMatrix view;
     FloatMatrix viewInverse;
     FloatMatrix projection;
     FloatMatrix clip;
+
+    FloatMatrix normalMatrix(const InvertDrawMatrix& invert = {}) const;
 };
 
-using InvertDrawMatrix = std::function<bool(const FloatMatrix&, FloatMatrix&)>;
-MeshTransform prepareMeshTransform(const SceneView&, const DrawPart&, const InvertDrawMatrix& invert = {});
+MeshTransform prepareMeshTransform(const SceneView&, const DrawPart&);
 struct MaterialBatch;
 struct BodyBatch;
 

@@ -45,6 +45,7 @@ struct SceneInstance {
     Word size{};
     Word scaledSize{};
     Word totalSize{-1};
+    Vec3 worldPosition{};
     Word bodyPartIndex{};
     Vec3 scale{kFixedOne, kFixedOne, kFixedOne};
     Basis worldRotation;
@@ -117,7 +118,6 @@ struct SceneInstance {
     std::uint32_t jobFlags{};
 
     Vec3 position{};
-    Vec3 worldPosition{};
     Vec3 velocity{};
     Vec3 lightColor{};
     Word focus{};

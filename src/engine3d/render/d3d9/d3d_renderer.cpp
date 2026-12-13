@@ -1773,7 +1773,8 @@ void D3DRenderer::draw(const SceneView& view, const DrawPart& draw) {
     }
     auto& buffers =
         state.buffers(draw.mesh, draw.part, view.options.renderFlags2 & RenderFlag2::ManagedBuffers);
-    const auto matrices = prepareMeshTransform(view, draw, state.inverse);
+    const auto matrices = prepareMeshTransform(view, draw);
+    const auto normalMatrix = matrices.normalMatrix(state.inverse);
     const auto lights = selectLights(draw, view);
     const auto profile = state.profileFor(view.options.shaderQuality);
     const bool needsLookups = profile == "1_4" || profile == "2_0" || profile == "2_a";
@@ -1908,7 +1909,7 @@ void D3DRenderer::draw(const SceneView& view, const DrawPart& draw) {
             fx->object->call(FxMethod::ApplyBlock, block.get());
         }
         fx->matrix("g_mWorld", matrices.world);
-        fx->matrix("g_mWorldIT", matrices.worldInverseTranspose);
+        fx->matrix("g_mWorldIT", normalMatrix);
         fx->matrix("g_mWorldViewProjection", matrices.clip);
         fx->matrix("g_mViewInverse", matrices.viewInverse);
         fx->matrix("g_TexMatrix", pass.uv);

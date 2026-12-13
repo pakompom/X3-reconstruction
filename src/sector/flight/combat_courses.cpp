@@ -11,7 +11,7 @@ namespace {}
 
 // Linux 0x08112400 | Windows 0x0045c810 (attack, attack-big and capture courses)
 void SectorWorld::updateAttackCourse(SectorObject& ship) {
-    auto* target = ship.courseTarget;
+    SectorObject* target = ship.courseTarget;
     auto& flightState = ship.flight;
     if (!target || target == &ship || !target->parent || target->parent->type != MainType::Space) {
         finishCourse(ship, CourseResult::Failed);
@@ -98,7 +98,7 @@ void SectorWorld::updateAttackCourse(SectorObject& ship) {
 
 // Linux 0x08112400 | Windows 0x0045c810 (escort in a formation slot)
 void SectorWorld::updateEscortCourse(SectorObject& ship) {
-    auto* leader = ship.courseTarget;
+    SectorObject* leader = ship.courseTarget;
     if (!leader || leader == &ship || !leader->parent || leader->parent->type != MainType::Space) {
         finishCourse(ship, CourseResult::Failed);
         return;
@@ -176,7 +176,7 @@ void SectorWorld::updateDefensiveCourse(SectorObject& ship) {
     if (courseDue(ship)) {
         int top = maxSpeed(combat, ship, now_);
         if (sub(now_, ship.courseEarliest) >= 0) {
-            auto* threat = ship.courseTarget;
+            SectorObject* threat = ship.courseTarget;
             if (threat && threat->parent != ship.parent) {
                 threat = nullptr;
             }
@@ -225,7 +225,7 @@ void SectorWorld::updateDefensiveCourse(SectorObject& ship) {
 
 // Linux 0x08112400 | Windows 0x0045c810 (collect a debris cluster or one released rock)
 void SectorWorld::updateCollectCourse(SectorObject& ship) {
-    auto* target = ship.courseTarget;
+    SectorObject* target = ship.courseTarget;
     if (target && target != &ship && target->parent && target->parent->type == MainType::Space &&
         target->type == MainType::Debris && (target->flags2 & SectorObject::HighDetail)) {
         // ORIGINAL_BEHAVIOR: The last collectible with this creation parent wins, regardless of distance.

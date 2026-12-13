@@ -33,7 +33,7 @@ float luminance(float3 rgb) {
 }
 
 float3 corrected(float3 rgb) {
-    return mul(float4(rgb, 1), colorCorrection).rgb;
+    return mul(float4(rgb, 1), PARAM(colorCorrection)).rgb;
 }
 
 #ifdef LitSurface
@@ -57,7 +57,8 @@ float3 primaryLighting(Light source, float3 normal, float3 eye, float specular) 
 #elif defined(Asteroid)
     float intensity = d + pow(s, 3.0) * falloff * specular;
 #else
-    float intensity = d * diffuseStrength.x + pow(s, specularPower.x) * falloff * specularStrength.x * specular;
+    float intensity = d * PARAM(diffuseStrength).x +
+                      pow(s, PARAM(specularPower).x) * falloff * PARAM(specularStrength).x * specular;
 #endif
     return source.diffuse.rgb * intensity;
 }
@@ -68,7 +69,7 @@ float4 surface(Interpolants i, bool front) {
     diffuse.rgb = lerp(diffuse.rgb, SAMPLE(detailMap, i.uv.zw).rgb, detailBlend.x);
 #elif defined(Ship) || defined(XtStandardLighting) || defined(XtTerraformer)
     // FL overlays g_MatQualityColor before color correction. The TC/AP tint is neutral.
-    diffuse.rgb = corrected(overlay(diffuse.rgb, tint.rgb));
+    diffuse.rgb = corrected(overlay(diffuse.rgb, PARAM(tint).rgb));
 #elif defined(Paranid) || defined(XtStandardLightingDamage)
     diffuse.rgb = corrected(diffuse.rgb);
 #endif
@@ -121,9 +122,9 @@ float4 surface(Interpolants i, bool front) {
     float highlight = specular;
 #endif
     float3 eye = normalize(i.eye);
-    float3 lit = primaryLighting(lights[0], normal, eye, highlight) + saturate(i.lighting.rgb);
+    float3 lit = primaryLighting(PARAM(lights)[0], normal, eye, highlight) + saturate(i.lighting.rgb);
 #ifndef Paranid
-    lit += primaryLighting(lights[1], normal, eye, highlight);
+    lit += primaryLighting(PARAM(lights)[1], normal, eye, highlight);
 #endif
 #ifdef Asteroid
     return float4(lit * diffuse.rgb, diffuse.a * i.lighting.a);
@@ -139,7 +140,7 @@ float4 surface(Interpolants i, bool front) {
 #endif
     float3 environment = SAMPLE(environmentMap, reflection).rgb * specular * diffuse.rgb;
     float3 result = lit * diffuse.rgb;
-    float opacity = lerp(diffuse.a, light.a, glow.x) * i.lighting.a;
+    float opacity = lerp(diffuse.a, light.a, PARAM(glow).x) * i.lighting.a;
 
 #if defined(Boron) || defined(Paranid) || defined(XtFresnel)
     float rim = saturate(1.0 - abs(dot(eye, reflection)));
@@ -167,7 +168,7 @@ float4 surface(Interpolants i, bool front) {
     result += occlusion.rgb;
 #endif
 #else
-    result += reflectionStrength.x * environment;
+    result += PARAM(reflectionStrength).x * environment;
 #endif
     return float4(result + light.rgb, opacity);
 #endif
@@ -179,6 +180,9 @@ float4 main(Interpolants i
     , bool front : SV_IsFrontFace
 #endif
 ) : SV_Target0 {
+#ifdef Ship
+    drawID = i.drawIndex;
+#endif
 #ifdef LitSurface
 #ifdef TwoSided
     float4 result = surface(i, front);
@@ -248,7 +252,7 @@ float4 main(Interpolants i
 #endif
 #if !defined(Tag) && !defined(ZOnly) && !defined(Overlay)
 #if !defined(ScreenQuad) && !defined(Particle) && !defined(Batch)
-    if (result.a < alphaReference)
+    if (result.a < PARAM(alphaReference))
         discard;
 #endif
     return result;

@@ -152,16 +152,18 @@ Effect* EffectSystem::create(Kind kind, Word key, Word id, SectorObject& owner, 
     if (!def) {
         return nullptr;
     }
-    auto it = std::ranges::find_if(
-        active_, [&](const Effect& e) { return e.owner == &owner && e.kind == kind && e.key == key; });
+    auto& owned = byOwner_[&owner];
+    auto found = std::ranges::find_if(owned, [&](auto i) { return i->kind == kind && i->key == key; });
+    auto it = found == owned.end() ? active_.end() : *found;
     if (it == active_.end()) {
         it = active_.emplace(active_.end());
+        owned.push_back(it);
         auto& e = *it;
         // EO_AllocateElementInstances. Linux 0x08154f20 | Windows 0x00415340
         e.definition = def;
         e.elements.resize(def->elements.size());
         e.owner = &owner;
-        e.source = source;
+        setSource(e, source);
         e.storyObject = story;
         e.debrisCut = map;
         e.kind = kind;
@@ -219,7 +221,25 @@ void EffectSystem::bulletLaunch(SectorObject& object, Word id, Word slot, Vec3 p
     }
 }
 
+void EffectSystem::setSource(Effect& e, SectorObject* source) {
+    if (e.source == source) {
+        return;
+    }
+    if (e.source) {
+        auto entry = bySource_.find(e.source);
+        std::erase(entry->second, &e);
+        if (entry->second.empty()) {
+            bySource_.erase(entry);
+        }
+    }
+    e.source = source;
+    if (source) {
+        bySource_[source].push_back(&e);
+    }
+}
+
 void EffectSystem::free(Effect& e) {
+    setSource(e, nullptr);
     for (auto& el : e.elements) {
         if (el.node) {
             data_.graph.destroy(*el.node);
@@ -234,21 +254,23 @@ void EffectSystem::clearActive() {
     for (auto& e : active_) {
         free(e);
     }
+    byOwner_.clear();
     active_.clear();
 }
 
 // EO_RemoveObjectReferences. Linux 0x08157400 | Windows 0x00417600
 void EffectSystem::removeObject(SectorObject& object) {
-    active_.remove_if([&](Effect& e) {
-        if (e.source == &object) {
-            e.source = nullptr;
+    if (auto sources = bySource_.extract(&object)) {
+        for (auto* e : sources.mapped()) {
+            e->source = nullptr;
         }
-        if (e.owner != &object) {
-            return false;
+    }
+    if (auto owned = byOwner_.extract(&object)) {
+        for (auto it : owned.mapped()) {
+            free(*it);
+            active_.erase(it);
         }
-        free(e);
-        return true;
-    });
+    }
     particles.remove(object);
 }
 
@@ -383,14 +405,18 @@ void EffectSystem::updateActive() {
             }
         }
         if (!keep) {
-            auto* def = e.definition;
-            auto kind = e.kind;
+            auto owned = byOwner_.find(owner);
+            std::erase(owned->second, i);
+            bool removeBody = owner && owner->type == MainType::ExplosionBody &&
+                              std::ranges::none_of(owned->second, [&](auto other) {
+                                  return other->kind == e.kind && other->definition == e.definition;
+                              });
+            if (owned->second.empty()) {
+                byOwner_.erase(owned);
+            }
             free(e);
             active_.erase(i);
-            if (owner && owner->type == MainType::ExplosionBody &&
-                std::ranges::none_of(active_, [&](auto& other) {
-                    return other.owner == owner && other.kind == kind && other.definition == def;
-                })) {
+            if (removeBody) {
                 world_.markForRemoval(*owner);
                 next = groupEnd;
             }

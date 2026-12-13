@@ -272,10 +272,7 @@ void SceneGraph::setScale(SceneInstance& node, Vec3 factor) {
 }
 
 // Linux 0x08084220, 0x080976b0 | Windows 0x004a3eb0
-Word SceneGraph::totalSize(SceneInstance& node, bool skipUnflagged) {
-    if (node.totalSize >= 0) {
-        return node.totalSize;
-    }
+Word SceneGraph::computeTotalSize(SceneInstance& node, bool skipUnflagged) {
     Word size = skipUnflagged && !node.flags ? 0 : node.scaledSize;
     for (auto* child : node.children) {
         Word radius = totalSize(*child, false);
@@ -318,7 +315,13 @@ std::span<SceneInstance* const> SceneGraph::following(SceneInstance& cursor) {
 }
 
 void SceneGraph::unlink(SceneInstance& node) {
-    std::erase(instanceList(node), &node);
+    auto& list = instanceList(node);
+    // Newly created or detached nodes are at the tail. Each node occurs at most once.
+    if (!list.empty() && list.back() == &node) {
+        list.pop_back();
+    } else if (auto it = std::ranges::find(list, &node); it != list.end()) {
+        list.erase(it);
+    }
     node.parent = nullptr;
 }
 

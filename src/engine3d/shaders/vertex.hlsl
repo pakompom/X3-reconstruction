@@ -33,26 +33,35 @@ struct Vertex {
 #endif
 };
 
+#if defined(LitSurface) || defined(Planet) || defined(Moon)
 float3 localLighting(float3 position, float3 normal) {
     float3 result = 0;
     // The first two slots are reserved for the primary lights.
-    for (int i = 2; i < int(lightCount); ++i) {
-        float3 delta = lights[i].position.xyz - position;
+    for (int i = 2; i < int(PARAM(lightCount)); ++i) {
+        float3 delta = PARAM(lights)[i].position.xyz - position;
         float d2 = max(dot(delta, delta), 1e-12);
         float invD = rsqrt(d2);
         float3 terms = float3(1, d2 * invD, d2);
-        float attenuation = saturate(rcp(dot(terms, lights[i].attenuation.xyz)));
-        result += lights[i].diffuse.rgb * saturate(dot(delta * invD, normal)) * attenuation;
+        float attenuation = saturate(rcp(dot(terms, PARAM(lights)[i].attenuation.xyz)));
+        result += PARAM(lights)[i].diffuse.rgb * saturate(dot(delta * invD, normal)) * attenuation;
     }
     return result;
 }
 
 float visibility(float3 toEye) {
-    return alpha.x * saturate(fogBias - fogSlope * length(toEye));
+    return PARAM(alpha).x * saturate(PARAM(fogBias) - PARAM(fogSlope) * length(toEye));
 }
+#endif
 
-Interpolants main(Vertex v) {
+Interpolants main(Vertex v
+#if defined(AdditiveEffect) || defined(Ship)
+    , uint instance : SV_InstanceID
+#endif
+) {
     Interpolants o = (Interpolants)0;
+#ifdef Ship
+    drawID = o.drawIndex = instance;
+#endif
 #ifdef Overlay
     o.position = float4(v.position * tint.xy + float2(-1, 1), 0, 1);
     o.color = v.color;
@@ -71,22 +80,27 @@ Interpolants main(Vertex v) {
     o.position = mul(float4(v.position, 1), clipTransform);
     o.uv.xy = v.uv;
     o.fade = v.color.a;
+#elif defined(AdditiveEffect)
+    EffectInstance item = instances[instance];
+    o.position = mul(v.position, item.clipTransform);
+    float3 position = mul(v.position, item.world).xyz;
+    float3 toEye = item.eye.xyz - position;
+    o.uv.xy = mul(float4(v.uv.xy, 0, 1), item.uvTransform).xy;
+    o.fade = item.fade.x * saturate(item.fade.y - item.fade.z * length(toEye));
 #else
-    o.position = mul(v.position, clipTransform);
-#if defined(LitSurface) || defined(Planet) || defined(PlanetHaze) || defined(Moon) || defined(AdditiveEffect)
-    float3 position = mul(v.position, world).xyz;
-    float3 toEye = viewInverse[3].xyz - position;
-#ifndef AdditiveEffect
+    o.position = mul(v.position, PARAM(clipTransform));
+#if defined(LitSurface) || defined(Planet) || defined(PlanetHaze) || defined(Moon)
+    float3 position = mul(v.position, PARAM(world)).xyz;
+    float3 toEye = PARAM(viewInverse)[3].xyz - position;
 #if defined(Ship) || defined(Asteroid)
     float3 eye = toEye;
 #else
     float3 eye = normalize(toEye);
 #endif
-    float3 normal = mul(float4(v.normal.xyz, 1), worldInverseTranspose).xyz;
-#endif
+    float3 normal = mul(float4(v.normal.xyz, 1), PARAM(worldInverseTranspose)).xyz;
 #endif
 #if !defined(ZOnly) && !defined(Tag) && !defined(PlanetHaze) && !defined(ZOnlyAlpha)
-    o.uv.xy = mul(float4(v.uv.xy, 0, 1), uvTransform).xy;
+    o.uv.xy = mul(float4(v.uv.xy, 0, 1), PARAM(uvTransform)).xy;
 #endif
 #ifdef LitSurface
 #if defined(XtSurface) && !defined(Bump)
@@ -98,10 +112,10 @@ Interpolants main(Vertex v) {
     o.eye = eye;
 #endif
     o.normal = normal;
-    o.lighting = float4(localLighting(position, normal) + emissive.rgb, visibility(toEye));
+    o.lighting = float4(localLighting(position, normal) + PARAM(emissive).rgb, visibility(toEye));
 #ifdef Bump
-    o.tangentU = mul(float4(v.tangentU.xyz, 1), worldInverseTranspose).xyz;
-    o.tangentV = mul(float4(v.tangentV.xyz, 1), worldInverseTranspose).xyz;
+    o.tangentU = mul(float4(v.tangentU.xyz, 1), PARAM(worldInverseTranspose)).xyz;
+    o.tangentV = mul(float4(v.tangentV.xyz, 1), PARAM(worldInverseTranspose)).xyz;
 #elif !defined(XtSurface) && !defined(Asteroid)
     o.reflection = reflect(-eye, normal);
 #endif
@@ -142,8 +156,6 @@ Interpolants main(Vertex v) {
 #endif
     o.color = saturate(float4(lit, 1.0 - d * 3.0));
 #endif
-#elif defined(AdditiveEffect)
-    o.fade = visibility(toEye);
 #elif defined(ZOnlyAlpha)
     o.uv.xy = v.uv.xy;
 #endif

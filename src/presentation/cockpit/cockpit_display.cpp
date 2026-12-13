@@ -316,7 +316,7 @@ void Cockpits::Impl::updateDistanceLines(Cockpit& cockpit) {
         ship->type == MainType::Ship && cockpit.viewMode == 1) {
         int n = std::min(ship->closeObjectCount, static_cast<int>(ship->closeObjects.size()));
         for (int i = 0; i < n; ++i) {
-            auto* other = ship->closeObjects[i];
+            sector::SectorObject* other = ship->closeObjects[i];
             if (!other || !other->instance) {
                 continue;
             }

@@ -20,7 +20,7 @@ template <bool loading> struct WorldFields : detail::LiveFields<loading> {
 
     explicit WorldFields(sector::SectorWorld& sector) : world(sector) {}
 
-    void field(ObjectRef& ref, LiveObject*& object) {
+    void field(ObjectRef& ref, auto& object) {
         if constexpr (loading) {
             object = ref.id ? world.find(ref.id) : nullptr;
         } else {
@@ -154,6 +154,14 @@ template <bool loading> struct WorldFields : detail::LiveFields<loading> {
     void ship(ShipData& record, LiveObject& object) {
         station(record.station, object);
         field(record.collisionCount, object.closeObjectCount);
+        if constexpr (!loading) {
+            // O_Save clears unused collision links. A prior frame's target may already
+            // have left the sector, so discard those links before reading object IDs.
+            for (int i = std::max(0, object.closeObjectCount);
+                 i < static_cast<int>(object.closeObjects.size()); ++i) {
+                object.closeObjects[i] = nullptr;
+            }
+        }
         field(record.collisions, object.closeObjects);
         field(record.courseInterval, object.courseInterval);
         field(record.courseStageTime, object.courseStageTime);
@@ -192,11 +200,6 @@ template <bool loading> struct WorldFields : detail::LiveFields<loading> {
         if constexpr (!loading) {
             const auto* row = world.data.objects.find(object.type, object.subtype);
             record.turrets.resize(row ? std::get<types::Ship>(row->data).turrets.size() : 0);
-            // O_Save clears the unused collision pointers in the live object as well as in its file image.
-            for (int i = std::max(0, object.closeObjectCount);
-                 i < static_cast<int>(object.closeObjects.size()); ++i) {
-                object.closeObjects[i] = nullptr;
-            }
         } else {
             // ORIGINAL_BEHAVIOR: Turrets added to TShips after the save retain the zeroed load-time basis.
             for (std::size_t i = record.turrets.size(); i < object.turrets.size(); ++i) {
@@ -321,6 +324,15 @@ template <bool loading> struct WorldFields : detail::LiveFields<loading> {
             field(record.slot, object.laser.slot);
             field(record.nextShotTime, object.laser.nextShotTime);
             field(record.projectile, object.laser.projectile);
+            if constexpr (loading) {
+                if (auto* shot = object.laser.projectile) {
+                    // A shared slot in a save needs the full reference walk.
+                    if (shot->bullet.firingLaserId) {
+                        shot->mayBeReferenced = true;
+                    }
+                    shot->bullet.firingLaserId = object.id;
+                }
+            }
             break;
         }
 
@@ -454,7 +466,7 @@ bool restoreSectorWorld(sector::SectorWorld& world, SectorState& image) {
             continue;
         }
         for (int i = 0; i < std::min<int>(object->closeObjectCount, object->closeObjects.size()); ++i) {
-            const auto* other = object->closeObjects[i];
+            const LiveObject* other = object->closeObjects[i];
             auto delta = object->instance && other && other->instance
                              ? object->instance->position - other->instance->position
                              : engine3d::Vec3{};
