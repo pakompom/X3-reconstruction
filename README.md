@@ -150,4 +150,4 @@ If `XDG_CONFIG_HOME` is set on macOS or Linux, look in `$XDG_CONFIG_HOME/EgoSoft
 
 > This is an unofficial fan project. It is not affiliated with, endorsed, or supported by Egosoft. Egosoft assumes no technical support or liability (e.g., for corrupted save games). Use at your own risk. All names, trademarks, and content related to X3: Terran Conflict, Albion Prelude and Farnham's Legacy are the property of Egosoft or their respective owners.
 
-[Licensing](LICENSE.md) · [Egosoft fan content policy](https://www.egosoft.com/community/fanpolicy_en.php)
+The project's original contributions are available under the [MIT License](LICENSE.md). Egosoft and other rights holders retain their rights in the games and any material reproduced here. See [Egosoft's Fan Content Policy](https://www.egosoft.com/community/fanpolicy_en.php).
