@@ -131,6 +131,13 @@ def dependencies():
         "-DLIBXML2_WITH_ZLIB=OFF",
     )
     install(
+        "libpng-1.6.59",
+        "https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.59",
+        "-DPNG_SHARED=OFF",
+        "-DPNG_TESTS=OFF",
+        "-DPNG_TOOLS=OFF",
+    )
+    install(
         "libjpeg-turbo-3.1.3",
         "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.3/libjpeg-turbo-3.1.3.tar.gz",
         "-DENABLE_SHARED=OFF",

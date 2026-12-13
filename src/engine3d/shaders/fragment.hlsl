@@ -197,7 +197,8 @@ float4 main(Interpolants i
     float2 uv = float2(i.uv.x, 0.5);
     float3 rgb = SAMPLE(diffuseMap, uv).rgb + SAMPLE(diffuseMap, uv + float2(0.01, 0)).rgb
                + SAMPLE(diffuseMap, uv + float2(0.02, 0)).rgb;
-    float4 result = float4(rgb * (i.uv.y / 3.0), 0.05);
+    // planet_haze.fb uses ps_1_1 texcoord, which clamps the interpolated strength.
+    float4 result = float4(rgb * (saturate(i.uv.y) / 3.0), 0.05);
 #else
     float4 result = SAMPLE(diffuseMap, i.uv.xy);
 #ifdef Planet

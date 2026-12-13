@@ -84,6 +84,7 @@ BitmapRef TextureLoader::X_LoadTextureWithFallback(std::string_view file, std::u
                 image->flags = ref->flags;
                 image->cube = ref->cube;
                 image->requestedLevels = ref->requestedLevels;
+                image->autoMipmaps = ref->autoMipmaps;
                 image->mipFilter = ref->mipFilter;
                 image->storageFormat = ref->storageFormat;
                 image->ddsSource = ref->ddsSource;

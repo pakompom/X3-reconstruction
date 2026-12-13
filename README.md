@@ -57,7 +57,7 @@ For desktop builds, install CMake 3.20+, a C++20 compiler and development packag
 | Windows (x64, x86) | Direct3D 12 (experimental) | `dxc` |
 | Android 9+ (arm64) | Vulkan (experimental) | `glslc` from the NDK |
 
-On **macOS and Linux**, install OpenSSL, libyaml and libjpeg development packages. For movies and voices, add `pkg-config` and the FFmpeg and libvorbisfile development packages.
+On **macOS and Linux**, install OpenSSL, libyaml, libjpeg and libpng 1.6+ development packages. For movies and voices, add `pkg-config` and the FFmpeg and libvorbisfile development packages.
 
 All platforms use OpenAL Soft for playback. CMake looks for its package config and can also use `pkg-config` on macOS and Linux.
 

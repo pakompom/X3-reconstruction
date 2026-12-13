@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <limits>
+#ifndef _WIN32
+#include <png.h>
+#endif
 
 namespace x3::video {
 namespace {
@@ -27,6 +30,45 @@ constexpr std::size_t kDdsHeaderSize = 124;
 constexpr std::size_t kDdsDataOffset = sizeof(std::uint32_t) + kDdsHeaderSize;
 
 using Color = std::array<std::uint8_t, 4>;
+
+// D3DX identifies the unpacked image by content. Some DDS catalog entries
+// contain ordinary PNG textures with an alpha channel.
+BitmapRef readPngTexture(std::span<const std::uint8_t> bytes, std::uint32_t flags, int requested) {
+#ifdef _WIN32
+    // The Windows CPU image loader uses WIC's format detection for both formats.
+    auto bitmap = S_ReadJPEG(bytes, 0, 1);
+    if (!bitmap || bitmap->width > 32767 || bitmap->height > 32767) {
+        return {};
+    }
+#ifdef X3_D3D9
+    bitmap->opaqueTexture = false;
+#endif
+#else
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    std::unique_ptr<png_image, decltype(&png_image_free)> cleanup(&image, png_image_free);
+    if (!png_image_begin_read_from_memory(&image, bytes.data(), bytes.size()) || image.width > 32767 ||
+        image.height > 32767) {
+        return {};
+    }
+    image.format = PNG_FORMAT_RGBA;
+    auto bitmap = std::make_shared<Bitmap>();
+    bitmap->width = int(image.width);
+    bitmap->height = int(image.height);
+    auto& level = bitmap->faces[0].emplace_back(
+        ImageLevel{bitmap->width, bitmap->height, Format::Rgba, vfs::Bytes(PNG_IMAGE_SIZE(image))});
+    if (!png_image_finish_read(&image, nullptr, level.pixels.data(), 0, nullptr)) {
+        return {};
+    }
+#endif
+    bitmap->setImageHeader(32, static_cast<std::int16_t>(bitmap->width * 4));
+    bitmap->flags = flags | 0x400;
+    bitmap->storageFormat = Format::Rgba;
+    bitmap->requestedLevels = std::max(1, requested);
+    bitmap->autoMipmaps = bitmap->requestedLevels > 1;
+    bitmap->mipFilter = MipFilter::Linear;
+    return bitmap;
+}
 
 Color rgb565(unsigned v) {
     unsigned r = v >> 11;
@@ -85,6 +127,11 @@ void decompressBlock(const std::uint8_t* block, Format format, Color (&out)[16])
 
 // Linux 0x08169ef0 | Windows 0x004f57e0
 BitmapRef S_ReadDDS(std::span<const std::uint8_t> bytes, std::uint32_t flags, int requested, int quality) {
+    constexpr std::uint8_t pngSignature[]{137, 'P', 'N', 'G', 13, 10, 26, 10};
+    if (bytes.size() >= sizeof pngSignature &&
+        std::ranges::equal(bytes.first(sizeof pngSignature), pngSignature)) {
+        return readPngTexture(bytes, flags, requested);
+    }
     if (bytes.size() < kDdsDataOffset || dword(bytes.data()) != fourCC('D', 'D', 'S', ' ') ||
         dword(bytes.data() + 4) != kDdsHeaderSize) {
         return {};

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <limits>
 #include <set>
+#include <type_traits>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -209,20 +210,25 @@ int gameLanguage(const vfs::AssetStore& assets) {
 }
 
 // SV_FormatValue. Linux 0x080b0670 | Windows 0x004c69a0
-static Value formattedValue(const Program& program, const Value& value, int depth, int limit) {
+template <typename Result>
+static Result formattedValue(const Program& program, const Value& value, int depth, int limit) {
     // ORIGINAL_BEHAVIOR: %a requests unlimited depth. A bounded debug dump can render a cycle
     // repeatedly until it reaches the requested depth.
     // ORIGINAL_DEVIATION: Retail recurses through cycles during unbounded formatting.
     // Detect them and raise a Story format error.
     const bool checkCycles = depth == INT32_MAX;
     std::set<const void*> active;
-    const auto render = [&](auto&& self, const Value& item, int levels) -> Value {
+    const auto render = [&](auto&& self, const Value& item, int levels) -> Result {
         std::vector<Value> children;
         std::string out;
         std::size_t bufferSize = 0;
         auto appendChild = [&](const Value& child) {
-            children.push_back(self(self, child, levels - 1));
-            out += *stringValue(program, children.back());
+            if constexpr (std::is_same_v<Result, Value>) {
+                children.push_back(self(self, child, levels - 1));
+                out += *stringValue(program, children.back());
+            } else {
+                out += self(self, child, levels - 1);
+            }
         };
         if (auto n = item.getIf<Int>()) {
             out = std::to_string(*n);
@@ -317,42 +323,38 @@ static Value formattedValue(const Program& program, const Value& value, int dept
             out = "<type " + std::to_string(unsigned(valueTag(item))) + ">";
             bufferSize = 101;
         }
-        auto temporary = temporaryText(bufferSize ? bufferSize : out.size() + 1);
-        children.clear();
-        return makeString(std::move(out));
+        if constexpr (std::is_same_v<Result, Value>) {
+            auto temporary = temporaryText(bufferSize ? bufferSize : out.size() + 1);
+            children.clear();
+            return makeString(std::move(out));
+        } else {
+            return out;
+        }
     };
     return render(render, value, depth);
 }
 
 std::string formatStoryValue(const Program& program, const Value& value, int depth, int limit) {
-    auto result = formattedValue(program, value, depth, limit);
-    return std::string(*stringValue(program, result));
+    // Windows omits operand and stack dumps. Keep their text outside the VM so
+    // diagnostics cannot advance the string ID cursor stored in saves.
+    return formattedValue<std::string>(program, value, depth, limit);
 }
 
 // Operand reports in SV_Add and SV_IsEqual. Linux 0x080ae840, 0x080ae260 | Windows retail diagnostics compiled out
 void reportValueError(std::string_view format, std::initializer_list<const Value*> operands) {
 #ifndef _WIN32
     auto* vm = Runtime::active_;
-    if (!vm) {
-        return;
-    }
-    // The right operand is formatted first. Both owning strings survive until X_DebugReport returns.
-    std::vector<Value> labels;
-    labels.reserve(operands.size());
-    for (auto i = operands.end(); i != operands.begin();) {
-        labels.push_back(formattedValue(vm->program(), **--i, 1, 16));
-    }
-    if (!vm->report_) {
+    if (!vm || !vm->report_) {
         return;
     }
     std::string message;
-    for (auto i = labels.rbegin(); i != labels.rend(); ++i) {
+    for (auto* operand : operands) {
         auto pos = format.find("%s");
         if (pos == format.npos) {
             break;
         }
         message.append(format.substr(0, pos));
-        message.append(*stringValue(vm->program(), *i));
+        message.append(formatStoryValue(vm->program(), *operand, 1, 16));
         format.remove_prefix(pos + 2);
     }
     message.append(format);
@@ -472,7 +474,12 @@ static std::string formatAssetString(const Program& program, std::string_view fo
             if (formatsValues) {
                 *formatsValues = true;
             }
-            appendField(arg ? formatStoryValue(program, *arg, INT32_MAX, INT32_MAX) : "[NULL]");
+            if (arg) {
+                auto result = formattedValue<Value>(program, *arg, INT32_MAX, INT32_MAX);
+                appendField(*stringValue(program, result));
+            } else {
+                appendField("[NULL]");
+            }
         } else if (ch == 'c') {
             const auto c = static_cast<char>(nativeInteger(values, argumentIndex));
             appendField({&c, 1});
