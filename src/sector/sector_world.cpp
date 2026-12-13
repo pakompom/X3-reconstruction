@@ -416,29 +416,29 @@ void SectorWorld::clearReferences(SectorObject& object, SectorObject& removed, b
 
 // Linux 0x08107e40 | Windows 0x00454190
 void SectorWorld::dropReferences(SectorObject& removed, bool preserve) {
-    for (auto* root : roots_) {
-        if (removed.mayBeReferenced) {
+    if (removed.mayBeReferenced) {
+        for (auto* root : roots_) {
             clearReferences(*root, removed, preserve);
-        } else if (int slot = removed.bullet.firingLaserId) {
-            // Only the firing slot can still point here. Clear it on the same
-            // root's turn as the recursive walk, even if the ship has docked.
-            if (auto* laser = find(slot);
-                laser && laser->type == MainType::Laser && laser->laser.projectile == &removed) {
-                auto* owner = laser;
-                while (owner->parent && containerType(owner->parent->type)) {
-                    owner = owner->parent;
-                }
-                if (owner == root) {
-                    laser->laser.projectile = nullptr;
+            if (root->creationParent == &removed) {
+                root->creationParent = nullptr;
+                if (root->eventObjectId) {
+                    queueStory(root->eventObjectId, "SelfDestruct", std::array{19, 0});
+                } else {
+                    markForRemoval(*root);
                 }
             }
         }
-        if (root->creationParent == &removed) {
-            root->creationParent = nullptr;
-            if (root->eventObjectId) {
-                queueStory(root->eventObjectId, "SelfDestruct", std::array{19, 0});
-            } else {
-                markForRemoval(*root);
+    } else if (int slot = removed.bullet.firingLaserId) {
+        // Only the firing slot can still point here. Follow the same container
+        // types as clearReferences, since the firing ship may have docked.
+        if (auto* laser = find(slot);
+            laser && laser->type == MainType::Laser && laser->laser.projectile == &removed) {
+            auto* owner = laser;
+            while (owner->parent && containerType(owner->parent->type)) {
+                owner = owner->parent;
+            }
+            if (!owner->parent) {
+                laser->laser.projectile = nullptr;
             }
         }
     }

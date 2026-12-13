@@ -3,7 +3,6 @@
 #include "engine3d/fixed_math.hpp"
 
 #include <algorithm>
-#include <array>
 #include <iterator>
 #include <new>
 
@@ -174,12 +173,12 @@ void Timers::update() {
     auto lookaheadMs = engine3d::fixedMul(kTimerLookaheadMs, clock_.timeScale);
     // Start at the most negative signed remaining time and wrap once through unsigned deadlines.
     // This also handles TI_SetAbsTime moving the clock backwards.
-    // Include the whole lookahead window. A few hundred upcoming timers are common in
-    // large saves, where falling back to the full queue can visit over 150,000 entries.
-    std::array<Queue::iterator, 1024> ready;
-    auto end = ready.begin();
+    // SETA widens the lookahead beyond a thousand timers in large saves.
+    // Scan in list order when sorting a substantial fraction of the queue would cost more.
+    const auto limit = std::max<std::size_t>(1024, scheduled_.size() / 16);
+    ready_.clear();
     auto it = deadlines_.lower_bound(static_cast<std::uint32_t>(now) ^ 0x80000000u);
-    for (auto left = deadlines_.size(); left && end != ready.end(); --left, ++it) {
+    for (auto left = deadlines_.size(); left && ready_.size() < limit; --left, ++it) {
         if (it == deadlines_.end()) {
             it = deadlines_.begin();
         }
@@ -187,17 +186,17 @@ void Timers::update() {
         if (remaining > 0 && remaining >= lookaheadMs) {
             break;
         }
-        *end++ = it->second;
+        ready_.push_back(it->second);
     }
     // Resumed Story tasks run newest first, making the original insertion order observable.
-    bool scan = end == ready.end();
+    bool scan = ready_.size() == limit;
     if (!scan) {
-        std::sort(ready.begin(), end, [](auto a, auto b) { return a->order < b->order; });
+        std::sort(ready_.begin(), ready_.end(), [](auto a, auto b) { return a->order < b->order; });
     }
-    auto candidate = ready.begin();
+    auto candidate = ready_.begin();
     auto cursor = scheduled_.begin();
     int upcomingTimers = 0;
-    while (scan ? cursor != scheduled_.end() : candidate != end) {
+    while (scan ? cursor != scheduled_.end() : candidate != ready_.end()) {
         auto entry = scan ? cursor : *candidate++;
         auto remaining = engine3d::sub(entry->deadline, now);
         if (remaining > 0) {

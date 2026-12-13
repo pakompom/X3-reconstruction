@@ -7,6 +7,7 @@
 #include <list>
 #include <map>
 #include <span>
+#include <vector>
 
 namespace x3::system {
 
@@ -102,6 +103,7 @@ private:
     Queue free_;
     Queue scheduled_;
     Queue waiting_;
+    std::vector<Queue::iterator> ready_;
     Index deadlines_;
     Index names_;
     std::uint64_t nextOrder_{};

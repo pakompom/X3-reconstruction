@@ -22,7 +22,7 @@ struct HeapString {
         releaseText();
     }
 
-    void trackText() {
+    void trackText() noexcept {
         if (!trackedBytes_) {
             trackedBytes_ = std::uint32_t(text.size() + 1);
             system::accountRepresentedAllocation(0, trackedBytes_);

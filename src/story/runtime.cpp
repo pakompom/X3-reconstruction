@@ -1133,14 +1133,15 @@ Execution::PC Execution::callMethod(PC pc, Opcode opcode, unsigned argument, boo
             return true;
         }
         const auto& test = script.instructions[lookup->getterTest];
-        if (!task.receiver || !task.receiver->alive || std::size_t(test.slot) >= receiver->variables.size()) {
+        if (std::size_t(test.slot) >= receiver->variables.size()) {
             return false;
         }
         auto taken = testInteger(test.opcode, TestMember, test.slot, test.argument, stack, receiver);
         return taken && *taken != bool(test.flags & TestJumpFalse);
     };
-    if (!singleStep && method && lookup->getterMember >= 0 && !argumentCount &&
-        stack.fits(task.capacity, lookup->getterReserve + (explicitObject ? 5 : 6)) &&
+    // A real return would unwind past a deleted caller, even for an explicit live target.
+    if (!singleStep && method && lookup->getterMember >= 0 && !argumentCount && task.receiver &&
+        task.receiver->alive && stack.fits(task.capacity, lookup->getterReserve + (explicitObject ? 5 : 6)) &&
         std::size_t(lookup->getterMember) < receiver->variables.size() && passesGuard()) {
         const Value& member = receiver->variables[lookup->getterMember];
         if (auto n = member.getIf<Integer>()) {

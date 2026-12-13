@@ -24,9 +24,20 @@ public:
     bool cookie(std::string_view expected);
     // A u32 byte count followed by text. Consume the full count even for an embedded NUL.
     bool text(std::string& value, std::uint32_t maximum = UINT32_MAX, bool keepPartial = false);
-    std::uint8_t u8();
-    std::uint16_t u16();
-    std::uint32_t u32();
+
+    std::uint8_t u8() {
+        return integer<1>();
+    }
+
+    // Linux 0x080dc850 | Windows inlined in GS_LoadGame 0x00418510
+    std::uint16_t u16() {
+        return integer<2>();
+    }
+
+    // Linux 0x080dc810 | Windows 0x00506f30
+    std::uint32_t u32() {
+        return integer<4>();
+    }
 
     bool good() const {
         return good_;
@@ -37,6 +48,24 @@ public:
     }
 
 private:
+    // STOR alternates one-byte tags and four-byte words millions of times.
+    // A truncated big-endian field retains its high bytes and zero-fills the rest.
+    template <unsigned N> std::uint32_t integer() {
+        const auto part = available_ >= N ? consume(N) : bytes(N);
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < N; ++i) {
+            value = (value << 8) | (i < part.size() ? part[i] : 0);
+        }
+        return value;
+    }
+
+    std::span<const std::uint8_t> consume(std::size_t size) {
+        auto part = std::span(scratch_).subspan(scratch_.size() - available_, size);
+        available_ -= size;
+        position_ += size;
+        return part;
+    }
+
     Source source_;
     std::span<const std::uint8_t> input_;
     std::vector<std::uint8_t> scratch_;

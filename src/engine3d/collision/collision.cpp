@@ -293,23 +293,27 @@ struct InstanceQuery {
                 }
             }
         }
-        // A decorative leaf can never hit any part of a. Only skip the traversal when it
-        // cannot populate lazy size caches in a's subtree.
-        const bool flat = !b.children.empty() && std::ranges::all_of(a.children, [](auto* node) {
-            return node->totalSize >= 0 && node->children.empty();
-        });
+        // A decorative leaf cannot hit anything. Skip its traversal only when
+        // the opposite subtree has no lazy size caches left to populate.
+        auto sizedLeaves = [](const SceneInstance& parent) {
+            return std::ranges::all_of(
+                parent.children, [](auto* node) { return node->totalSize >= 0 && node->children.empty(); });
+        };
+        const bool flatA = !b.children.empty() && sizedLeaves(a);
         for (auto* child : b.children) {
             auto radius = graph.totalSize(*child);
             if (add(ar, radius) > extentBetween(a, *child) &&
-                !(flat && !hasCollisionBox(*child) && child->children.empty()) &&
+                !(flatA && !hasCollisionBox(*child) && child->children.empty()) &&
                 intersectOverlapping(a, *child, ar, radius, firstHit, secondHit)) {
                 inheritContact(b, *child);
                 return 1;
             }
         }
+        const bool flatB = !a.children.empty() && sizedLeaves(b);
         for (auto* child : a.children) {
             auto radius = graph.totalSize(*child);
             if (add(radius, br) > extentBetween(*child, b) &&
+                !(flatB && !hasCollisionBox(*child) && child->children.empty()) &&
                 intersectOverlapping(*child, b, radius, br, firstHit, secondHit)) {
                 inheritContact(a, *child);
                 return 1;

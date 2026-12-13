@@ -329,18 +329,30 @@ void SceneRoots::reindex() const {
     dirty_ = 0;
 }
 
-std::vector<SceneInstance*>& SceneGraph::instanceList(SceneInstance& node) {
+static bool isSceneRoot(const SceneInstance& node) {
+    return !node.parent && node.scene && !(node.flags & InstanceFlag::Camera);
+}
+
+std::vector<SceneInstance*>& SceneGraph::unindexedList(SceneInstance& node) {
     if (node.parent) {
         return node.parent->children;
     }
     if (!node.scene) {
         return jobs.detached;
     }
-    return node.flags & InstanceFlag::Camera ? node.scene->cameras : node.scene->instances.ordered();
+    return node.scene->cameras;
 }
 
 std::span<SceneInstance* const> SceneGraph::following(SceneInstance& cursor) {
-    auto& list = instanceList(cursor);
+    if (isSceneRoot(cursor)) {
+        auto list = std::span(cursor.scene->instances.ordered());
+        const auto slot = cursor.sceneSlot; // ordered() may have compacted the list.
+        if (slot >= list.size() || list[slot] != &cursor) {
+            return {};
+        }
+        return list.subspan(slot + 1);
+    }
+    auto& list = unindexedList(cursor);
     auto it = std::ranges::find(list, &cursor);
     if (it == list.end()) {
         return {};
@@ -349,11 +361,11 @@ std::span<SceneInstance* const> SceneGraph::following(SceneInstance& cursor) {
 }
 
 void SceneGraph::unlink(SceneInstance& node) {
-    if (!node.parent && node.scene && !(node.flags & InstanceFlag::Camera)) {
+    if (isSceneRoot(node)) {
         node.scene->instances.unlink(node);
         return;
     }
-    auto& list = instanceList(node);
+    auto& list = unindexedList(node);
     // Newly created or detached nodes are at the tail. Each node occurs at most once.
     if (!list.empty() && list.back() == &node) {
         list.pop_back();

@@ -111,7 +111,7 @@ private:
     JobScene* allocateScene(Word savedId);
     SceneInstance* allocateInstance(Word savedId, bool camera);
     void releaseLensflares(Word instance);
-    std::vector<SceneInstance*>& instanceList(SceneInstance&);
+    std::vector<SceneInstance*>& unindexedList(SceneInstance&);
     void unlink(SceneInstance&);
     void setSceneRecursive(SceneInstance&, JobScene*);
     void setEnabled(SceneInstance&, bool);

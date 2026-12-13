@@ -54,19 +54,21 @@ bool setBodySound(BodyStore& bodies, SceneInstance& node, int id) {
 }
 
 // B3D_SortInstanceDrawList. Linux 0x08075370 | Windows 0x00495cd0
-void SceneSound::sortByPriority(JobScene& scene) {
-    auto& nodes = scene.instances;
+static bool sortByPriority(std::span<SceneInstance*> nodes) {
     // Silent nodes after the first sound move to the front in reverse order.
     // Keep the original silent prefix and the order of equal-priority sounds.
     auto silent = [](auto* node) { return node->soundId <= 0; };
     auto first = std::find_if_not(nodes.begin(), nodes.end(), silent);
+    if (first == nodes.end()) {
+        return false;
+    }
     auto sounds = std::stable_partition(first, nodes.end(), silent);
     std::reverse(first, sounds);
     std::rotate(nodes.begin(), first, sounds);
     for (auto it = sounds; it != nodes.end(); ++it) {
         auto& node = **it;
         Word distance = length(node.cameraPosition);
-        Word size = node.totalSize < 0 ? graph_.totalSize(node) : node.totalSize;
+        Word size = SceneGraph::totalSize(node);
         node.soundPriority = 0;
         if (size <= 0 || distance <= 0 || distance >= soundRange(size)) {
             continue;
@@ -81,7 +83,7 @@ void SceneSound::sortByPriority(JobScene& scene) {
     }
     std::stable_sort(sounds, nodes.end(),
                      [](auto* a, auto* b) { return a->soundPriority > b->soundPriority; });
-    nodes.reindex();
+    return true;
 }
 
 // Linux 0x08075590 | Windows 0x00495e50
@@ -156,7 +158,7 @@ void SceneSound::updatePlaying(SceneInstance& node, const SceneInstance& camera,
 void SceneSound::updateInstance(SceneInstance& node, const SceneInstance& camera, std::int16_t& active,
                                 int limit) {
     if (node.soundId > 0) {
-        auto size = node.totalSize < 0 ? graph_.totalSize(node) : node.totalSize;
+        auto size = SceneGraph::totalSize(node);
         auto range = soundRange(size);
         auto distance = engine3d::distance(node.worldPosition, camera.position);
         bool enabled = !(node.soundFlags & SceneSoundFlag::Muted) && active < limit;
@@ -201,7 +203,7 @@ void SceneSound::update(JobScene& scene, const SceneInstance& camera, int maxCha
     if (!listening(camera)) {
         return;
     }
-    sortByPriority(scene);
+    scene.instances.reorder(sortByPriority);
     std::int16_t active{};
     for (auto* node : scene.instances) {
         updateInstance(*node, camera, active, maxChannels);

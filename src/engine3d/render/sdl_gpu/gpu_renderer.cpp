@@ -412,12 +412,13 @@ struct GPURenderer::State {
         } else if (b.count == (effect ? b.effects.size() : b.vertices.size())) {
             flushBatch();
         }
-        const auto& m = material.uniforms;
-        constexpr unsigned glow = 0, alpha = 1, diffuse = 4, specular = 5, power = 6, reflection = 7,
-                           emissive = 9;
+        auto value = [&](UniformSlot slot) { return material.uniforms[slot.index].value; };
         if (effect) {
-            b.effects[b.count] = {
-                u.clip, u.world, u.uv, u.viewInverse.row[3], {m[alpha].value[0], u.fogBias, u.fogSlope, 0}};
+            b.effects[b.count] = {u.clip,
+                                  u.world,
+                                  u.uv,
+                                  u.viewInverse.row[3],
+                                  {value("g_AlphaValue")[0], u.fogBias, u.fogSlope, 0}};
         } else {
             b.vertices[b.count] = {u.clip,
                                    u.world,
@@ -425,16 +426,16 @@ struct GPURenderer::State {
                                    u.viewInverse,
                                    u.uv,
                                    u.lights,
-                                   m[emissive].value,
-                                   m[alpha].value,
+                                   value("g_MatEmissiveColor"),
+                                   value("g_AlphaValue"),
                                    {u.fogBias, u.fogSlope, u.lightCount}};
             b.fragments[b.count] = {u.color,
                                     {u.lights[0], u.lights[1]},
-                                    m[glow].value,
-                                    m[diffuse].value,
-                                    m[specular].value,
-                                    m[power].value,
-                                    m[reflection].value,
+                                    value("g_EnableGlow"),
+                                    value("g_MatDiffuseStrength"),
+                                    value("g_MatSpecularStrength"),
+                                    value("g_MatSpecularPower"),
+                                    value("g_MatReflectionStrength"),
                                     u.tint,
                                     {u.alphaReference}};
         }

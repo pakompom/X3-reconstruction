@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <unordered_map>
 
 namespace x3::engine3d {
@@ -215,9 +216,15 @@ class SceneRoots {
 public:
     void push_back(SceneInstance* node);
     void unlink(SceneInstance& node);
-    void reindex() const;
 
-    auto& ordered() const {
+    template <class Sort> void reorder(Sort sort) {
+        ordered();
+        if (sort(std::span(nodes_))) {
+            reindex();
+        }
+    }
+
+    const std::vector<SceneInstance*>& ordered() const {
         if (dirty_) {
             reindex();
         }
@@ -241,6 +248,7 @@ public:
     }
 
 private:
+    void reindex() const;
     mutable std::vector<SceneInstance*> nodes_;
     mutable std::size_t first_{};
     mutable std::size_t dirty_{};

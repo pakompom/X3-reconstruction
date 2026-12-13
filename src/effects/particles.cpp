@@ -109,6 +109,7 @@ void Particles::clearEmitters() {
         if (!s.owner) {
             return false;
         }
+        s.owner->hasParticleEmitters = false;
         registry_.add(s.id, nullptr);
         return true;
     });

@@ -27,7 +27,6 @@ private:
     const std::uint32_t& soundFlags_;
     bool listenerAvailable_{true};
     bool listening(const engine3d::SceneInstance& camera) const;
-    void sortByPriority(engine3d::JobScene& scene);
     void updateInstance(engine3d::SceneInstance& node, const engine3d::SceneInstance& camera,
                         std::int16_t& active, int maxChannels);
     void updatePlaying(engine3d::SceneInstance& node, const engine3d::SceneInstance& camera, int size);

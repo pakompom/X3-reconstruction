@@ -21,14 +21,10 @@ std::span<const std::uint8_t> Reader::bytes(std::size_t size) {
         return part;
     }
 
-    // STOR alternates one-byte tags and four-byte words millions of times.
-    // Consume those directly from a block, keeping any split field across refills.
     if (size <= available_) {
-        auto part = std::span(scratch_).subspan(scratch_.size() - available_, size);
-        available_ -= size;
-        position_ += size;
-        return part;
+        return consume(size);
     }
+    // Preserve a field split across refills.
     if (available_) {
         std::memmove(scratch_.data(), scratch_.data() + scratch_.size() - available_, available_);
     }
@@ -77,34 +73,6 @@ bool Reader::text(std::string& value, std::uint32_t maximum, bool keepPartial) {
                      static_cast<std::size_t>(end - data.begin()));
     }
     return good();
-}
-
-std::uint8_t Reader::u8() {
-    auto part = bytes(1);
-    return part.empty() ? 0 : part.front();
-}
-
-// Linux 0x080dc850 | Windows inlined in GS_LoadGame 0x00418510
-std::uint16_t Reader::u16() {
-    auto part = bytes(2);
-    std::uint16_t value = 0;
-    if (!part.empty()) {
-        value = static_cast<std::uint16_t>(part[0]) << 8;
-    }
-    if (part.size() == 2) {
-        value |= part[1];
-    }
-    return value;
-}
-
-// Linux 0x080dc810 | Windows 0x00506f30
-std::uint32_t Reader::u32() {
-    auto part = bytes(4);
-    std::uint32_t value = 0;
-    for (std::size_t i = 0; i < part.size(); ++i) {
-        value |= static_cast<std::uint32_t>(part[i]) << (24 - 8 * i);
-    }
-    return value;
 }
 
 Writer::Writer(Sink sink) : sink_(std::move(sink)) {}

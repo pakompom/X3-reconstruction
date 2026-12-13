@@ -156,13 +156,12 @@ Effect* EffectSystem::create(Kind kind, Word key, Word id, SectorObject& owner, 
     auto found = std::ranges::find_if(owned, [&](auto i) { return i->kind == kind && i->key == key; });
     auto it = found == owned.end() ? active_.end() : *found;
     if (it == active_.end()) {
-        it = active_.emplace(active_.end());
+        it = active_.emplace(active_.end(), owner);
         owned.push_back(it);
         auto& e = *it;
         // EO_AllocateElementInstances. Linux 0x08154f20 | Windows 0x00415340
         e.definition = def;
         e.elements.resize(def->elements.size());
-        e.owner = &owner;
         setSource(e, source);
         e.storyObject = story;
         e.debrisCut = map;
@@ -382,12 +381,12 @@ void EffectSystem::updateActive() {
         while (groupEnd != active_.end() && groupEnd->owner == owner) {
             ++groupEnd;
         }
-        if (owner && update(e)) {
+        if (update(e)) {
             i = groupEnd;
             continue;
         }
         bool keep = false;
-        for (std::size_t j = 0; owner && j < e.elements.size(); ++j) {
+        for (std::size_t j = 0; j < e.elements.size(); ++j) {
             auto& el = e.elements[j];
             const auto& def = e.definition->elements[j];
             if (!el.node) {
@@ -407,7 +406,7 @@ void EffectSystem::updateActive() {
         if (!keep) {
             auto owned = byOwner_.find(owner);
             std::erase(owned->second, i);
-            bool removeBody = owner && owner->type == MainType::ExplosionBody &&
+            bool removeBody = owner->type == MainType::ExplosionBody &&
                               std::ranges::none_of(owned->second, [&](auto other) {
                                   return other->kind == e.kind && other->definition == e.definition;
                               });

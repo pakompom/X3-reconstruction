@@ -83,7 +83,7 @@ public:
         return *this;
     }
 
-    void bindMemory(StoryMemory* owner) {
+    void bindMemory(StoryMemory* owner) noexcept {
         cells_.bind(owner);
     }
 
@@ -296,7 +296,7 @@ public:
         clear();
     }
 
-    void bindMemory(StoryMemory* memory) {
+    void bindMemory(StoryMemory* memory) noexcept {
         bucketMemory_.bind(memory);
         entryMemory_.bind(memory);
     }

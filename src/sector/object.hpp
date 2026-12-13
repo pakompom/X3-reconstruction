@@ -258,7 +258,7 @@ struct SectorObject {
     bool mayBeReferenced{};
     bool hasParticleEmitters{};
 
-    SectorObject* creationParent{};
+    ObjectLink creationParent;
     ObjectLink attachmentOwner;
     ObjectLink courseTarget;
     ObjectLink cameraTarget;

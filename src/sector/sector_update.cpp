@@ -460,7 +460,7 @@ void SectorWorld::updateAttachments(SectorObject& space) {
                 continue;
             }
             if (object->flags2 & SectorObject::AttachedUntilLaunch) {
-                auto* parent = object->creationParent;
+                SectorObject* parent = object->creationParent;
                 if (parent && parent->instance && object->instance) {
                     auto& carrier = *parent->instance;
                     auto& child = *object->instance;

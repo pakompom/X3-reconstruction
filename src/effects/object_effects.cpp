@@ -136,6 +136,7 @@ void EffectSystem::collisionImpact(SectorObject& first, const SectorObject& seco
 struct EffectSystem::Propagation {
     std::optional<InstanceVertex> origin;
     std::vector<InstanceVertex> nearby;
+    bool searched{};
 };
 
 // EO_SpawnEffectsOnModelVertices. Linux 0x08153cc0 | Windows 0x004146a0
@@ -144,9 +145,10 @@ Word EffectSystem::spawnOnVertices(SectorObject& object, Kind kind, Word key, co
     auto& root = *object.instance;
     // Copies of one impact element use the same point and radius. Their effects
     // attach to the scene independently of the hit model. Keep each random draw.
-    auto& [origin, nearby] = vertices;
-    const bool search = !impact || !origin;
+    auto& [origin, nearby, searched] = vertices;
+    const bool search = !impact || !searched;
     if (search) {
+        searched = true;
         origin = impact ? nearestVertex(data_, root, kEffectVertices, *impact)
                         : pickRandomVertex(data_, root, kEffectVertices);
     }

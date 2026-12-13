@@ -27,6 +27,10 @@ struct HeapNode : HeapBlock {
     HeapNode* next = nullptr;
     HeapRelease releaseEntry;
 
+    HeapNode() = default;
+    HeapNode(const HeapNode&) = delete;
+    HeapNode& operator=(const HeapNode&) = delete;
+
     ~HeapNode() {
         if (releaseEntry) {
             (*releaseEntry)(id);

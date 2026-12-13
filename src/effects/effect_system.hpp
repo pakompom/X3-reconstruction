@@ -31,7 +31,7 @@ struct Element {
 struct Effect {
     const Definition* definition{};
     std::vector<Element> elements;
-    SectorObject* owner{};
+    SectorObject* const owner;
     SectorObject* source{};
     Word storyObject{};
     Word debrisCut{};
@@ -42,7 +42,7 @@ struct Effect {
     Basis rotation{};
     Basis sourceRotation{};
 
-    Effect() {
+    explicit Effect(SectorObject& object) : owner(&object) {
         engine3d::setIdentity(rotation);
     }
 };

@@ -9,11 +9,11 @@ namespace x3::engine3d {
 
 // Mirrors Draw in shaders/draw.hlsli. Transforms use the engine's row-vector convention.
 struct ShaderUniforms {
-    static constexpr unsigned FilterStep = 25;
-    static constexpr unsigned TextureAlpha = 26;
+    static constexpr unsigned FilterStep = UniformSlot("g_TexOffsetScale").index;
+    static constexpr unsigned TextureAlpha = UniformSlot("g_TextureAlpha").index;
     FloatMatrix clip, world, worldInverseTranspose, viewInverse, view, projection, uv, color;
     std::array<ShaderLight, 10> lights;
-    std::array<Float4, 27> material{};
+    std::array<Float4, kUniforms.size()> material{};
     float fogBias{}, fogSlope{}, lightCount{}, alphaReference{-1};
     Float4 tint{};
 };

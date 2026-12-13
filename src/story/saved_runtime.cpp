@@ -15,12 +15,17 @@ template <class T> void HeapDirectory<T>::insert(HeapNode* node, std::optional<s
     if (buckets.empty()) {
         buckets.resize(8);
     }
+    HeapNode** link = nullptr;
+    auto occupied = [&](std::uint32_t id) {
+        link = &slot(id);
+        return *link != nullptr;
+    };
     if (!savedId) {
-        savedId = system::allocateTableKey(cursor, [this](auto id) { return slot(id) != nullptr; });
+        savedId = system::allocateTableKey(cursor, occupied);
         if (!*savedId) {
             throw StoryFormatError("story heap ids exhausted");
         }
-    } else if (!*savedId || slot(*savedId)) {
+    } else if (!*savedId || occupied(*savedId)) {
         throw StoryFormatError("invalid duplicate Story heap id");
     }
     // Allocate before detaching a value that is moving between VMs.
@@ -33,7 +38,7 @@ template <class T> void HeapDirectory<T>::insert(HeapNode* node, std::optional<s
     }
     node->id = *savedId;
     node->next = nullptr;
-    slot(node->id) = node;
+    *link = node;
     ++count;
     system::accountRepresentedAllocation(0, 12);
     // Like X_TableAdd, append before growth and prepend during rehash.

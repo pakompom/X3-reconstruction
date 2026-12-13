@@ -142,7 +142,7 @@ void EffectSystem::finishWreck(Effect& e) {
 
 // EO_UpdateEffectElements. Linux 0x081550d0 | Windows 0x00415490
 bool EffectSystem::update(Effect& e) {
-    if (!e.owner || !e.owner->instance) {
+    if (!e.owner->instance) {
         return false;
     }
     auto& owner = *e.owner;
