@@ -229,6 +229,11 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
             for (const auto* instance : live.instances) {
                 record.instances.push_back(id(instance));
             }
+            // ST_StartFromIndex indexes both TAKE and STAK by the current cut's path count.
+            // A reloaded cut can have more paths than the take originally instantiated.
+            if (live.cut && live.cut->id && live.cut->paths.size() > record.instances.size()) {
+                record.instances.resize(live.cut->paths.size());
+            }
         }
     }
 };

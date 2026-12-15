@@ -256,16 +256,21 @@ void globals(Fields& io, SectorState& state) {
 
 // Linux 0x08123aa0 | Windows 0x00469fa0 (ST_SaveTake)
 bool writeTake(Fields& io, CutsceneTake& take) {
+    auto& out = *io.out;
     int paths = take.renderTake.id ? io.host.cutPathCount(take.renderTake) : 0;
-    if (paths < 0 || static_cast<std::size_t>(paths) > take.pathObjects.size()) {
+    if (paths < 0) {
         return false;
     }
-    auto& out = *io.out;
+    // Older saves can have fewer STAK bindings than TAKE instances. Zero is
+    // the normal object ID for an unbound path (e.g. a camera or light).
+    if (take.renderTake.id) {
+        paths = std::max(paths, out.checkedCount(take.pathObjects.size()));
+    }
     out.cookie("STAK");
     out.u32(kTakeHeaderBytes);
     io.fields(take.id, take.renderTake.id, take.space, take.takeField10, paths);
     for (int i = 0; i < paths; ++i) {
-        io.field(take.pathObjects[i]);
+        out.u32(static_cast<std::size_t>(i) < take.pathObjects.size() ? take.pathObjects[i].id : 0);
     }
     return out.good();
 }

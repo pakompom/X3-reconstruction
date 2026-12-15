@@ -27,8 +27,9 @@ int AssetGameSaveHost::turretCount(const SectorObject& object) const {
 int AssetGameSaveHost::cutPathCount(TakeRef take) const {
     auto t = std::find_if(scene_.takes.begin(), scene_.takes.end(),
                           [take](const auto& item) { return take.id == item.id; });
-    auto* cut = t == scene_.takes.end() ? nullptr : data_.scenes.findLoadedCut(t->cutId);
-    return cut ? static_cast<int>(cut->paths.size()) : 0;
+    // ORIGINAL_DEVIATION: Retail looks up the cut again and writes zero object slots
+    // if it was unloaded. The saved TAKE still owns its instances in that case.
+    return t == scene_.takes.end() ? 0 : static_cast<int>(t->instances.size());
 }
 
 // Linux 0x08090c80 | Windows 0x004af000 (J3D_LoadCut)

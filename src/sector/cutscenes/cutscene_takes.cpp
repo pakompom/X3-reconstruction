@@ -469,6 +469,10 @@ bool CutsceneTakes::restoreState(std::span<const save::CutsceneTake> saved) {
         for (auto ref : s.pathObjects) {
             take.pathObjectIds.push_back(world_.find(ref.id) ? ref.id : 0);
         }
+        // ST_UnloadCut walks the render instances and needs a slot even for unbound paths.
+        if (render && render->instances.size() > take.pathObjectIds.size()) {
+            take.pathObjectIds.resize(render->instances.size());
+        }
         if (!restored.add(s.id, std::move(take))) {
             return false;
         }
