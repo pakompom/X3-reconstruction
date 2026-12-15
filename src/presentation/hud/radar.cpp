@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace x3::presentation {
 namespace {
@@ -13,8 +14,20 @@ using engine3d::fixedMul;
 using engine3d::kFixedOne;
 using sector::SectorObject;
 
-constexpr std::array<int, 5> kRings{5000, 50000, 500000, 5000000, 50000000};
-constexpr std::array<unsigned, 5> kRingColors{0xbbbbbb, 0x999999, 0x777777, 0x555555, 0x333333};
+struct RangeRing {
+    int distance;
+    unsigned color;
+};
+
+constexpr RangeRing kRings[]{
+    {5000, 0xbbbbbb}, {50000, 0x999999}, {500000, 0x777777}, {5000000, 0x555555}, {50000000, 0x333333}};
+constexpr RangeRing kRadarRings[]{{30000, 0xffffff}, {200000, 0xff8888}};
+
+// ORIGINAL_DEVIATION: At high zoom a distant contact can overflow retail IDIV.
+// Keep unbounded ratios wide for auto-ranging and skip unrepresentable projections.
+std::int64_t radarRatio(int distance, int range) {
+    return range ? std::int64_t(distance) * kFixedOne / range : 0;
+}
 
 bool freightOrCelestial(MainType type) {
     return type == MainType::Planet || type == MainType::Laser || type == MainType::Shield ||
@@ -53,18 +66,22 @@ ContactColor contactColor(const SectorObject& object, const SectorObject& observ
 }
 
 void rangeRings(video::TextureCanvas& canvas, int texture, int w, int h, int range, bool radar) {
-    auto draw = [&](int distance, unsigned color) {
-        int fraction = fixedDiv(distance, range);
-        if (fraction > 3276 && fraction < (radar ? 2 * kFixedOne : kFixedOne)) {
-            drawRadarLine(canvas, texture, w, h, fraction, color | (radar ? 0xff000000u : 0));
+    // Windows TC 0x004251a0, AP 0x00423a10, FL 0x00425252 stop each ascending series
+    // independently. Dividing the outermost ring by the empty-sector range overflows 16.16.
+    auto draw = [&](const auto& rings) {
+        for (auto [distance, color] : rings) {
+            int fraction = fixedDiv(distance, range);
+            if (fraction >= (radar ? 2 * kFixedOne : kFixedOne)) {
+                break;
+            }
+            if (fraction > 3276) {
+                drawRadarLine(canvas, texture, w, h, fraction, color | (radar ? 0xff000000u : 0));
+            }
         }
     };
-    for (std::size_t i = 0; i < kRings.size(); ++i) {
-        draw(kRings[i], kRingColors[i]);
-    }
+    draw(kRings);
     if (radar) {
-        draw(30000, 0xffffff);
-        draw(200000, 0xff8888);
+        draw(kRadarRings);
     }
 }
 }
@@ -317,9 +334,13 @@ void Cockpits::Impl::buildRadar(Cockpit& cockpit, int texture, SectorObject& obs
             if (std::abs(std::int64_t(p.x)) >= range || std::abs(std::int64_t(p.z)) >= depthRange) {
                 continue;
             }
+            auto height = radarRatio(p.y, range);
+            if (!std::in_range<int>(height)) {
+                continue;
+            }
             nx = fixedDiv(p.x, range);
             nz = fixedDiv(p.z, depthRange);
-            ny = engine3d::add(nz, engine3d::mulDiv(p.y, kFixedOne, range));
+            ny = engine3d::add(nz, int(height));
         }
         bool tracked = cockpit.radarTrackedObject.id == object->id &&
                        (!cockpit.radarBlinksRemaining ||
@@ -329,11 +350,14 @@ void Cockpits::Impl::buildRadar(Cockpit& cockpit, int texture, SectorObject& obs
         int y = cy - fixedMul(ny, cy);
         if (object->type == MainType::Factory && object->factoryHub && object->factoryHub->instance) {
             auto hub = relative(*object->factoryHub);
-            int hx = cx + fixedMul(fixedDiv(hub.x, range), cx);
-            int hy = cy - fixedMul(engine3d::add(fixedDiv(hub.z, depthRange),
-                                                 engine3d::mulDiv(hub.y, kFixedOne, range)),
-                                   cy);
-            game.raster.B3D_TexLine(texture, x, y, hx, hy, 0xffbbbbbb);
+            auto hubX = radarRatio(hub.x, range);
+            auto hubY = radarRatio(hub.y, range);
+            auto hubZ = radarRatio(hub.z, depthRange);
+            if (std::in_range<int>(hubX) && std::in_range<int>(hubY) && std::in_range<int>(hubZ)) {
+                int hx = cx + fixedMul(int(hubX), cx);
+                int hy = cy - fixedMul(engine3d::add(int(hubZ), int(hubY)), cy);
+                game.raster.B3D_TexLine(texture, x, y, hx, hy, 0xffbbbbbb);
+            }
         }
         drawObjectSymbol(*object, texture, x, baseY, y,
                          contactColor(*object, observer, tracked, true).hostile, tracked, true);
@@ -342,7 +366,7 @@ void Cockpits::Impl::buildRadar(Cockpit& cockpit, int texture, SectorObject& obs
         return;
     }
     auto& desired = cockpit.desiredRadarRange;
-    int closest = fixedDiv(nearest[0], desired);
+    auto closest = radarRatio(nearest[0], desired);
     if (closest <= 13106) {
         desired = std::max(1000, fixedDiv(nearest[0], 14417));
     } else if (inserted > 4) {
