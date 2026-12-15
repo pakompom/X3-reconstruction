@@ -273,7 +273,9 @@ void CutsceneTakes::unloadCut(Take& take) {
     if (!render) {
         return;
     }
-    if (render->cut && render->cut->id && game.scenes.findLoadedCut(render->cut->id)) {
+    // ORIGINAL_DEVIATION: The take still owns its objects and instances after
+    // cut eviction. Release them before freeing the take or starting another cut.
+    if (render->cut && render->cut->id) {
         const auto cutId = render->cut->id;
         for (auto* node : render->instances) {
             if (node && node->parent) {
@@ -542,15 +544,17 @@ CutsceneTakes::dispatch(std::uint16_t command, std::span<const story::Value> arg
         break;
     default: {
         auto* take = find(a[0]);
-        auto* space = take ? world_.find(take->spaceId) : nullptr;
-        auto* render = take ? game.graph.findTake(take->renderId) : nullptr;
-        if (!space || !render) {
+        // Movie.PlayThread frees the space before Movie.Destruct frees its take.
+        // SA_SysCall tests the stored space pointer. Only starting needs a live space.
+        if (!take || !take->spaceId) {
             break;
         }
+        auto* render = game.graph.findTake(take->renderId);
         switch (op) {
         case story::SA_StartTake: {
+            auto* space = world_.findSpace(take->spaceId);
             auto* camera = game.graph.find(a[3]);
-            if (!camera || !(camera->flags & engine3d::InstanceFlag::Camera)) {
+            if (!space || !render || !camera || !(camera->flags & engine3d::InstanceFlag::Camera)) {
                 break;
             }
             space->eventObjectId = a[5];
@@ -571,7 +575,7 @@ CutsceneTakes::dispatch(std::uint16_t command, std::span<const story::Value> arg
             break;
         }
         case story::SA_StopTake:
-            if (render->state == 2) {
+            if (render && render->state == 2) {
                 game.graph.jobs.stopTake(*render);
             }
             break;
@@ -579,7 +583,9 @@ CutsceneTakes::dispatch(std::uint16_t command, std::span<const story::Value> arg
             game.graph.rebaseJobTimes();
             break;
         case story::SA_GetTakeRemainingTime:
-            result = game.graph.jobs.remaining(*render);
+            if (render) {
+                result = game.graph.jobs.remaining(*render);
+            }
             break;
         case story::SA_FreeTake:
             release(take->id);

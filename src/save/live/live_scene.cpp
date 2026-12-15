@@ -132,7 +132,7 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
             if (record.name) {
                 instance.name = system::GameString<0>(*record.name, true);
             }
-            instance.cut = record.cutId ? data.scenes.loadCut(record.cutId) : nullptr;
+            instance.cut = data.scenes.restoreCutReference(record.cutId);
             instance.setLinkedCamera(data.graph.find(record.linkedJobInstance));
             instance.textures.resize(record.textures.size());
             if (instance.soundId) {
@@ -212,7 +212,7 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
         field(record.callbackGroup, live.replyEngine);
         field(record.callbackCookie, live.replyCookie);
         if constexpr (loading) {
-            live.cut = data.scenes.findLoadedCut(record.cutId);
+            live.cut = data.scenes.restoreCutReference(record.cutId);
             live.scene = data.graph.findScene(record.sceneId);
             live.camera = data.graph.find(record.cameraId);
             live.instances.clear();

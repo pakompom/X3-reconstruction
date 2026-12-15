@@ -113,6 +113,21 @@ const Cut* TableScenes::findLoadedCut(Word id) const {
     return it == cuts_.end() ? nullptr : &it->second;
 }
 
+// B3D_LoadGame keeps the saved cut ID even when J3D_LoadCut failed.
+// Reuse the same stable reference as freeCut so the take still owns its paths.
+const Cut* TableScenes::restoreCutReference(Word id) {
+    if (!id) {
+        return nullptr;
+    }
+    if (auto* cut = findLoadedCut(id)) {
+        return cut;
+    }
+    auto& cut = unloadedCuts_[id];
+    cut.id = id;
+    cut.unloaded = true;
+    return &cut;
+}
+
 // Linux 0x08090c80 | Windows 0x004af000
 Cut* TableScenes::loadCut(Word id) {
     if (auto* cached = findLoadedCut(id)) {

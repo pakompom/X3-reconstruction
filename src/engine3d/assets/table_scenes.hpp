@@ -40,6 +40,7 @@ public:
     void freeAllCuts();
     Cut* findLoadedCut(Word id);
     const Cut* findLoadedCut(Word id) const;
+    const Cut* restoreCutReference(Word id);
     const DockPortDefinitions* dockPorts(types::MainType type, Word subtype) const;
     const EmbeddedBody* embeddedBody(Word id) const;
     void clear();
