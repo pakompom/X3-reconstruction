@@ -550,7 +550,9 @@ public:
         if (flags_ & MovieFlag::NoAudio) {
             return false;
         }
-        if (source_ && (flags_ & MovieFlag::AudioOnly)) {
+        // Windows applies the same gain to embedded movie audio and separate narration.
+        // The Linux port leaves the movie at full volume, drowning out TC's intro voice.
+        if (source_) {
             int millibels = audio::volumeToMillibels(volume);
             alSourcef(source_, AL_GAIN, volume ? audio::millibelsToGain(millibels) : 0.0f);
         }
