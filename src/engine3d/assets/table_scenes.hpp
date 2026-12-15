@@ -2,6 +2,7 @@
 
 #include "cut_scene.hpp"
 #include "resource_catalog.hpp"
+#include "system/hash_table.hpp"
 #include "types/object_types.hpp"
 #include "vfs/asset_store.hpp"
 
@@ -38,9 +39,17 @@ public:
     Cut* loadCut(Word id);
     void freeCut(Word id);
     void freeAllCuts();
-    Cut* findLoadedCut(Word id);
-    const Cut* findLoadedCut(Word id) const;
-    const Cut* restoreCutReference(Word id);
+
+    // J3D_FindCut. Linux 0x08091670 | Windows 0x004af710
+    // Jobs and takes retain IDs. Only borrow a cut while it is loaded.
+    Cut* findLoadedCut(Word id) {
+        return cuts_.find(id);
+    }
+
+    const Cut* findLoadedCut(Word id) const {
+        return cuts_.find(id);
+    }
+
     const DockPortDefinitions* dockPorts(types::MainType type, Word subtype) const;
     const EmbeddedBody* embeddedBody(Word id) const;
     void clear();
@@ -66,8 +75,7 @@ private:
     ResourceCatalog& catalog_;
     const types::ObjectDatabase& types_;
     int language_;
-    std::map<Word, Cut> cuts_;
-    std::map<Word, Cut> unloadedCuts_;
+    system::HashTable<Cut> cuts_;
     std::map<Word, EmbeddedBody> embedded_;
     std::map<std::pair<types::MainType, Word>, DockPortDefinitions> ports_;
 

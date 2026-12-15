@@ -356,8 +356,8 @@ void EffectSystem::updateRelative() {
         case 3:
             if (r.flags & 4) {
                 for (auto* child : instance.children) {
-                    if (!JobFlag::running(child->jobFlags) && child->cut) {
-                        data_.graph.jobs.start(*child, *child->cut, child->pathIndex);
+                    if (!JobFlag::running(child->jobFlags)) {
+                        data_.graph.jobs.restart(*child);
                     }
                 }
             }

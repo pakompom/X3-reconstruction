@@ -5,7 +5,6 @@
 #include "render_visibility.hpp"
 #include "renderer.hpp"
 #include "scene_buffers.hpp"
-#include "system/ascii.hpp"
 #include "system/native_sort.hpp"
 #include "system/settings_flags.hpp"
 
@@ -19,21 +18,8 @@ namespace RenderFlag = system::RenderFlag;
 namespace RenderFlag2 = system::RenderFlag2;
 
 namespace {
-// Linux 0x08082c80 | Windows 0x004a2ab0
-SceneInstance* findBone(SceneInstance& node, std::string_view name) {
-    if (auto* path = node.path(); path && !path->name.empty() && system::equalIgnoreCase(path->name, name)) {
-        return &node;
-    }
-    for (auto* child : node.children) {
-        if (auto* bone = findBone(*child, name)) {
-            return bone;
-        }
-    }
-    return nullptr;
-}
-
 // I3D_CreateBones and B3D_SceneRotate2. Linux 0x08083fe0, 0x08074570 | Windows 0x004a3c60, 0x00495710
-void bindBones(SceneInstance& node, BodyStore& bodies, std::uint32_t renderFlags2) {
+void bindBones(SceneInstance& node, const SceneJobs& jobs, BodyStore& bodies, std::uint32_t renderFlags2) {
     if (node.bones().empty()) {
         auto* body = bodies.find(node.bodyId);
         if (!body || body->meshes.empty()) {
@@ -42,7 +28,7 @@ void bindBones(SceneInstance& node, BodyStore& bodies, std::uint32_t renderFlags
         for (auto& name : body->meshes.front().bones) {
             SceneInstance* match = nullptr;
             for (auto* sibling : (node.parent ? node.parent->children : node.scene->instances.ordered())) {
-                if ((match = findBone(*sibling, name))) {
+                if ((match = jobs.findByPathName(*sibling, name))) {
                     break;
                 }
             }
@@ -645,7 +631,7 @@ void renderScenes(SceneGraph& graph, BodyStore& bodies, SceneRenderDevice& devic
         }
         for (auto* root : scene->instances) {
             if (root->flags2 & InstanceFlag2::HasBones) {
-                bindBones(*root, bodies, options.renderFlags2);
+                bindBones(*root, graph.jobs, bodies, options.renderFlags2);
             }
         }
         SceneInstance* particleCamera = nullptr;

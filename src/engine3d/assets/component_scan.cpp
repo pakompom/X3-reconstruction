@@ -116,7 +116,9 @@ void TableScenes::scanComponentBodies(types::ComponentGroups& groups, std::unord
                         store->release(*body);
                     }
                 }
-                freeCut(childId);
+                if (childId != cutId) {
+                    freeCut(childId);
+                }
             }
         }
         if (auto* body = store->find(id)) {

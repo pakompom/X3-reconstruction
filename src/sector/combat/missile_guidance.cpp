@@ -78,7 +78,14 @@ void SectorWorld::decoupleMissile(SectorObject& missile, int cutId) {
     missile.bodyId = shell->bodyId;
     missile.instanceSize = shell->size;
     missile.instanceScale = shell->scale;
+    const int shellId = shell->id;
+    auto sceneIntact = [&] {
+        return data.graph.find(shellId) == shell && data.scenes.findLoadedCut(cutId) == cut;
+    };
     dropReferences(missile, false);
+    if (!sceneIntact()) {
+        return;
+    }
     missile.flags |= 0x401;
     missile.flags2 |= 4;
     for (std::size_t i = 0; i < cut->paths.size(); ++i) {
@@ -115,6 +122,9 @@ void SectorWorld::decoupleMissile(SectorObject& missile, int cutId) {
         }
         if (services.callGlobal) {
             services.callGlobal("CreateDecoupleMissile", std::array{child->id});
+            if (!sceneIntact()) {
+                return;
+            }
         }
     }
     shell->flags |= engine3d::InstanceFlag::Invisible;

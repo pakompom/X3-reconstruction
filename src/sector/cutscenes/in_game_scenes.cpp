@@ -209,7 +209,13 @@ bool SectorWorld::decoupleShip(SectorObject* source, int scriptOwner, int cutId,
     if (!cut) {
         return false;
     }
+    const int sourceId = objectId(source);
     SceneInstance* shell = nullptr;
+    int shellId = 0;
+    auto sceneIntact = [&] {
+        return data.scenes.findLoadedCut(cutId) == cut &&
+               (!sourceId || (find(sourceId) == source && data.graph.find(shellId) == shell));
+    };
     if (source) {
         auto* old = source->instance;
         shell = data.graph.createInstance();
@@ -226,12 +232,14 @@ bool SectorWorld::decoupleShip(SectorObject* source, int scriptOwner, int cutId,
         source->bodyId = shell->bodyId;
         source->instanceSize = shell->size;
         source->instanceScale = shell->scale;
+        shellId = shell->id;
         dropReferences(*source, false);
+        if (!sceneIntact()) {
+            return false;
+        }
         source->flags |= 0x401;
         source->flags2 |= 4;
     }
-    const int sourceId = objectId(source);
-    const int shellId = shell ? shell->id : 0;
     bool animated = true;
     int primaryIndex = -1;
     int primaryActor = 0;
@@ -306,8 +314,7 @@ bool SectorWorld::decoupleShip(SectorObject* source, int scriptOwner, int cutId,
                                     std::array{scriptOwner, packed(*type), actorId, context, int(!pass),
                                                pass ? primaryScript : 0});
             }
-            if (data.scenes.findLoadedCut(cutId) != cut ||
-                (sourceId && (find(sourceId) != source || data.graph.find(shellId) != shell))) {
+            if (!sceneIntact()) {
                 return animated;
             }
             if (!pass) {

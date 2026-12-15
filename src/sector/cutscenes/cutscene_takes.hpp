@@ -36,7 +36,7 @@ private:
         int renderId{};
         int spaceId{};
         int savedField10{};
-        std::vector<int> pathObjectIds;
+        std::vector<int> pathObjectIds; // Parallel to the render take's instances, zero for non-object paths.
     };
 
     SectorWorld& world_;
@@ -45,12 +45,13 @@ private:
     Take* find(int id);
     std::optional<story::NativeResult> dispatchCutQuery(std::uint16_t, std::span<const story::Value>);
     int allocate(SectorObject& space);
-    void release(int id);
-    bool loadCut(Take&, int cutId, engine3d::SceneInstance& camera);
-    void unloadCut(Take&);
-    bool start(Take&, int cutId, int marker, int flags, engine3d::SceneInstance& camera,
-               const engine3d::Vec3* position, const engine3d::Basis* rotation);
-    bool startFromIndex(Take&, int marker, int flags, const engine3d::Vec3*, const engine3d::Basis*);
+    void release(Take&, engine3d::AnimationTake*);
+    bool loadCut(Take&, engine3d::AnimationTake&, SectorObject& space, int cutId,
+                 engine3d::SceneInstance& camera);
+    void unloadCut(Take&, engine3d::AnimationTake&);
+    bool start(Take&, engine3d::AnimationTake&, SectorObject& space, int cutId, int marker, int flags,
+               engine3d::SceneInstance& camera, const engine3d::Vec3* position,
+               const engine3d::Basis* rotation);
 };
 
 } // namespace x3::sector

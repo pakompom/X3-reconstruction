@@ -47,8 +47,10 @@ Word TableScenes::idOf(const types::Cut& cut) {
 
 // J3D_FreeAllCuts. Linux 0x08091600 | Windows 0x004af6b0
 void TableScenes::freeAllCuts() {
-    while (!cuts_.empty()) {
-        freeCut(cuts_.begin()->first);
+    for (Word next = cuts_.nextKey(); next;) {
+        Word id = next;
+        next = cuts_.nextKey(id);
+        freeCut(id);
     }
 }
 
@@ -86,50 +88,23 @@ void TableScenes::releaseEmbeddedBody(Word id) {
 }
 
 void TableScenes::freeCut(Word id) {
-    auto cut = cuts_.extract(id);
-    if (cut.empty()) {
+    auto cut = cuts_.remove(id);
+    if (!cut) {
         return;
     }
-    for (const auto& path : cut.mapped().paths) {
+    for (const auto& path : cut->paths) {
         if (path.bodyOrCutId > 99999) {
             releaseEmbeddedBody(path.bodyOrCutId);
         }
     }
-    // The game stores cut IDs in jobs and takes and resolves them again each frame.
-    // Keep the address of that ID valid across unload and reload for their C++ references.
-    cut.mapped() = {};
-    cut.mapped().id = id;
-    cut.mapped().unloaded = true;
-    unloadedCuts_.insert(std::move(cut));
-}
-
-// Linux 0x08091670 | Windows 0x004af710 (J3D_FindCut)
-Cut* TableScenes::findLoadedCut(Word id) {
-    return const_cast<Cut*>(static_cast<const TableScenes&>(*this).findLoadedCut(id));
-}
-
-const Cut* TableScenes::findLoadedCut(Word id) const {
-    auto it = cuts_.find(id);
-    return it == cuts_.end() ? nullptr : &it->second;
-}
-
-// B3D_LoadGame keeps the saved cut ID even when J3D_LoadCut failed.
-// Reuse the same stable reference as freeCut so the take still owns its paths.
-const Cut* TableScenes::restoreCutReference(Word id) {
-    if (!id) {
-        return nullptr;
-    }
-    if (auto* cut = findLoadedCut(id)) {
-        return cut;
-    }
-    auto& cut = unloadedCuts_[id];
-    cut.id = id;
-    cut.unloaded = true;
-    return &cut;
 }
 
 // Linux 0x08090c80 | Windows 0x004af000
 Cut* TableScenes::loadCut(Word id) {
+    // ORIGINAL_DEVIATION: Windows can try opening cut 00000, but the cut table reserves ID zero.
+    if (!id) {
+        return nullptr;
+    }
     if (auto* cached = findLoadedCut(id)) {
         return cached;
     }
@@ -151,15 +126,11 @@ Cut* TableScenes::loadCut(Word id) {
         auto scene = binary ? readBinaryCut(*bytes, id, *this, report)
                             : readTextCut(types::terminateUnpackedText(*bytes), id, *this, report);
         if (scene) {
-            auto unloaded = unloadedCuts_.extract(id);
-            if (!unloaded.empty()) {
-                cuts_.insert(std::move(unloaded));
-            }
-            auto entry = cuts_.insert_or_assign(id, std::move(*scene)).first;
+            cuts_.add(id, std::move(*scene));
             if (updateMovies) {
                 updateMovies();
             }
-            return &entry->second;
+            return findLoadedCut(id);
         }
     }
     catalog_.setCutLoadFailure(id, 1);

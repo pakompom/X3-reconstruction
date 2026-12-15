@@ -130,22 +130,21 @@ int CutsceneTakes::allocate(SectorObject& space) {
 }
 
 // ST_LoadCut. Linux 0x08122950 | Windows 0x00469190
-bool CutsceneTakes::loadCut(Take& take, int cutId, SceneInstance& camera) {
+bool CutsceneTakes::loadCut(Take& take, AnimationTake& render, SectorObject& space, int cutId,
+                            SceneInstance& camera) {
     auto& game = world_.data;
     auto* cut = game.scenes.loadCut(cutId);
-    auto* render = game.graph.findTake(take.renderId);
-    auto* space = world_.findSpace(take.spaceId);
-    if (!cut || !render || !space) {
+    if (!cut) {
         return false;
     }
-    render->cut = cut;
-    render->instances.assign(cut->paths.size(), nullptr);
+    render.cutId = cut->id;
+    render.instances.assign(cut->paths.size(), nullptr);
     take.pathObjectIds.assign(cut->paths.size(), 0);
     bool shadow = false;
     SceneInstance* fallback = nullptr;
     for (std::size_t i = 0; i < cut->paths.size(); ++i) {
         auto& path = cut->paths[i];
-        auto& node = render->instances[i];
+        auto& node = render.instances[i];
         int body = path.bodyOrCutId;
         if (body == -1) {
             node = game.graph.createInstance();
@@ -153,16 +152,16 @@ bool CutsceneTakes::loadCut(Take& take, int cutId, SceneInstance& camera) {
                 node->jobFlags |= JobFlag::CameraLink;
                 node->setLinkedCamera(&camera);
                 node->name.overwrite({});
-                if (space->primaryScene) {
-                    game.graph.attach(*node, *space->primaryScene);
+                if (space.primaryScene) {
+                    game.graph.attach(*node, *space.primaryScene);
                 }
             }
             continue;
         }
         if ((body >= 1000 && body < 4000) || (path.flags & 2)) {
             node = cutLight(game, body, shadow, fallback);
-            if (node && space->primaryScene) {
-                game.graph.attach(*node, *space->primaryScene);
+            if (node && space.primaryScene) {
+                game.graph.attach(*node, *space.primaryScene);
             }
             continue;
         }
@@ -224,7 +223,7 @@ bool CutsceneTakes::loadCut(Take& take, int cutId, SceneInstance& camera) {
             if (cutPath) {
                 object->flags |= SectorObject::AttachedTransform;
             }
-            world_.startInSpace(*object, *space);
+            world_.startInSpace(*object, space);
             object->flags |= SectorObject::AttachedTransform;
             node = object->instance;
             if (node && (path.flags & 0x20)) {
@@ -238,18 +237,18 @@ bool CutsceneTakes::loadCut(Take& take, int cutId, SceneInstance& camera) {
             game.graph.setBody(*node, body);
             game.graph.makeCollisionBox(*node, 0);
             if (path.parent < 0) {
-                if (space->primaryScene) {
-                    game.graph.attach(*node, *space->primaryScene);
+                if (space.primaryScene) {
+                    game.graph.attach(*node, *space.primaryScene);
                 }
             } else {
                 // ORIGINAL_BEHAVIOR: Only previously allocated paths can supply a parent; there is no second linking pass.
                 auto parent =
                     std::find_if(cut->paths.begin(), cut->paths.end(), [&](const MotionPath& entry) {
                         auto slot = std::size_t(&entry - cut->paths.data());
-                        return entry.serial == path.parent && render->instances[slot];
+                        return entry.serial == path.parent && render.instances[slot];
                     });
                 if (parent != cut->paths.end() && &*parent != &path) {
-                    game.graph.attach(*node, *render->instances[std::size_t(parent - cut->paths.begin())]);
+                    game.graph.attach(*node, *render.instances[std::size_t(parent - cut->paths.begin())]);
                 } else if (world_.services.report) {
                     world_.services.report("ST_LoadCut: missing parent path " + std::to_string(path.parent));
                 }
@@ -262,75 +261,69 @@ bool CutsceneTakes::loadCut(Take& take, int cutId, SceneInstance& camera) {
     if (!shadow && fallback) {
         fallback->flags |= engine3d::InstanceFlag::CastShadows;
     }
-    render->state = 1;
+    render.state = 1;
     return true;
 }
 
 // ST_UnloadCut. Linux 0x08123360 | Windows 0x00469a90
-void CutsceneTakes::unloadCut(Take& take) {
+void CutsceneTakes::unloadCut(Take& take, AnimationTake& render) {
     auto& game = world_.data;
-    auto* render = game.graph.findTake(take.renderId);
-    if (!render) {
-        return;
-    }
     // ORIGINAL_DEVIATION: The take still owns its objects and instances after
     // cut eviction. Release them before freeing the take or starting another cut.
-    if (render->cut && render->cut->id) {
-        const auto cutId = render->cut->id;
-        for (auto* node : render->instances) {
-            if (node && node->parent) {
-                if (node->scene) {
-                    game.graph.attach(*node, *node->scene);
-                } else {
-                    game.graph.detach(*node);
-                }
+    for (auto* node : render.instances) {
+        if (node && node->parent) {
+            if (node->scene) {
+                game.graph.attach(*node, *node->scene);
+            } else {
+                game.graph.detach(*node);
             }
         }
-        for (std::size_t i = 0; i < render->instances.size() && i < take.pathObjectIds.size(); ++i) {
-            if (auto* object = world_.find(take.pathObjectIds[i])) {
-                world_.dropReferences(*object, false);
-                world_.destroyRegistered(*object);
-            } else if (auto* node = render->instances[i]) {
-                game.graph.destroy(*node);
-            }
-            render->instances[i] = nullptr;
-        }
-        take.pathObjectIds.clear();
-        render->releaseInstanceArray();
-        game.scenes.freeCut(cutId);
-        render->cut = nullptr;
     }
+    for (std::size_t i = 0; i < render.instances.size() && i < take.pathObjectIds.size(); ++i) {
+        if (auto* object = world_.find(take.pathObjectIds[i])) {
+            world_.dropReferences(*object, false);
+            world_.destroyRegistered(*object);
+        } else if (auto* node = render.instances[i]) {
+            game.graph.destroy(*node);
+        }
+        render.instances[i] = nullptr;
+    }
+    take.pathObjectIds.clear();
+    render.releaseInstanceArray();
+    game.scenes.freeCut(render.cutId);
+    render.cutId = 0;
     // ORIGINAL_BUG: Unloading one sector take clears effects in every sector.
     if (clearEffects) {
         clearEffects();
     }
-    render->state = 0;
+    render.state = 0;
 }
 
 // ST_FreeTake. Linux 0x081228e0 | Windows 0x00469140
-void CutsceneTakes::release(int id) {
-    auto* take = find(id);
-    if (!take) {
-        return;
+void CutsceneTakes::release(Take& take, AnimationTake* render) {
+    if (render && render->cutId) {
+        unloadCut(take, *render);
     }
-    auto* render = world_.data.graph.findTake(take->renderId);
-    if (render && render->cut && render->cut->id) {
-        unloadCut(*take);
-    }
-    takes_.remove(id);
+    takes_.remove(take.id);
     if (render) {
         world_.data.graph.destroy(*render);
     }
 }
 
-// ST_StartFromIndex. Linux 0x08123550 | Windows 0x00469c70
-bool CutsceneTakes::startFromIndex(Take& take, int marker, int flags, const Vec3* position,
-                                   const Basis* rotation) {
+// ST_StartTake. Linux 0x08123850 | Windows 0x00469ee0
+bool CutsceneTakes::start(Take& take, AnimationTake& render, SectorObject& space, int cutId, int marker,
+                          int flags, SceneInstance& camera, const Vec3* position, const Basis* rotation) {
+    if (render.cutId && render.cutId != cutId) {
+        unloadCut(take, render);
+    }
+    if (!render.cutId && !loadCut(take, render, space, cutId, camera)) {
+        return false;
+    }
+
+    // ST_StartFromIndex. Linux 0x08123550 | Windows 0x00469c70
     auto& graph = world_.data.graph;
-    auto* render = graph.findTake(take.renderId);
-    auto* space = world_.findSpace(take.spaceId);
-    auto* cut = render && render->cut ? world_.data.scenes.findLoadedCut(render->cut->id) : nullptr;
-    if (!cut || !space) {
+    auto* cut = world_.data.scenes.findLoadedCut(render.cutId);
+    if (!cut) {
         return false;
     }
     if (position) {
@@ -357,7 +350,7 @@ bool CutsceneTakes::startFromIndex(Take& take, int marker, int flags, const Vec3
         }
     }
     bool active = false;
-    const auto count = std::min(cut->paths.size(), render->instances.size());
+    const auto count = std::min(cut->paths.size(), render.instances.size());
     auto configure = [&](SceneInstance& node) {
         node.jobFlags |= JobFlag::IgnoreLastKey;
         if (flags) {
@@ -368,7 +361,7 @@ bool CutsceneTakes::startFromIndex(Take& take, int marker, int flags, const Vec3
     };
     for (std::size_t i = 0; i < count; ++i) {
         auto* object = i < take.pathObjectIds.size() ? world_.find(take.pathObjectIds[i]) : nullptr;
-        auto* node = object ? object->instance : render->instances[i];
+        auto* node = object ? object->instance : render.instances[i];
         if (!node) {
             continue;
         }
@@ -382,37 +375,25 @@ bool CutsceneTakes::startFromIndex(Take& take, int marker, int flags, const Vec3
             object->flags |= SectorObject::AttachedTransform;
             configure(*node);
         } else {
-            node->frameEvent = space->eventObjectId;
+            node->frameEvent = space.eventObjectId;
         }
         if (!(node->jobFlags & JobFlag::Stopped)) {
             active = true;
         }
     }
+    const int renderId = render.id;
     for (std::size_t i = 0; i < count; ++i) {
-        if (auto* node = render->instances[i]) {
+        if (auto* node = render.instances[i]) {
             graph.jobs.runEventsAtFrame(*node, startTime);
+            if (graph.findTake(renderId) != &render || render.cutId != cutId) {
+                return false;
+            }
         }
     }
     if (active) {
-        render->state = 2;
+        render.state = 2;
     }
     return active;
-}
-
-// ST_StartTake. Linux 0x08123850 | Windows 0x00469ee0
-bool CutsceneTakes::start(Take& take, int cutId, int marker, int flags, SceneInstance& camera,
-                          const Vec3* position, const Basis* rotation) {
-    auto* render = world_.data.graph.findTake(take.renderId);
-    if (!render) {
-        return false;
-    }
-    if (render->cut && render->cut->id && render->cut->id != cutId) {
-        unloadCut(take);
-    }
-    if ((!render->cut || !render->cut->id) && !loadCut(take, cutId, camera)) {
-        return false;
-    }
-    return render->cut && render->cut->id && startFromIndex(take, marker, flags, position, rotation);
 }
 
 // ST_RemoveObjectReferences. Linux 0x08123a20 | Windows 0x00469f40
@@ -566,7 +547,7 @@ CutsceneTakes::dispatch(std::uint16_t command, std::span<const story::Value> arg
                 auto angles = a.triple(6, 3);
                 fromEuler(rot, {angles.x, angles.y, angles.z});
             }
-            if (start(*take, a[1], a[2], a[4], *camera, transform ? &pos : nullptr,
+            if (start(*take, *render, *space, a[1], a[2], a[4], *camera, transform ? &pos : nullptr,
                       transform ? &rot : nullptr)) {
                 render->replyEngine = 1;
                 render->replyCookie = callerTask;
@@ -588,7 +569,7 @@ CutsceneTakes::dispatch(std::uint16_t command, std::span<const story::Value> arg
             }
             break;
         case story::SA_FreeTake:
-            release(take->id);
+            release(*take, render);
             break;
         default:
             break;

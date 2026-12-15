@@ -198,13 +198,13 @@ int checkRing(const SectorObject& ship, const SectorObject& ring) {
 // O_StopCutJobsRecursive — Linux 0x08110860 | Windows 0x0045b230
 // O_RestartCutJobsRecursive — Linux 0x08110770 | Windows 0x0045b0f0
 void changeCutJobs(SceneJobs& jobs, SceneInstance& instance, int cut, bool restart) {
-    if (!instance.cut || instance.cut->id != cut) {
+    if (!instance.cutId || instance.cutId != cut) {
         return;
     }
     if (restart) {
         if ((instance.jobFlags & JobFlag::Active) && (instance.jobFlags & JobFlag::Stopped) &&
             instance.pathIndex >= 0) {
-            jobs.start(instance, *instance.cut, instance.pathIndex);
+            jobs.restart(instance);
         }
     } else if ((instance.jobFlags & JobFlag::Active) &&
                !(instance.flags & engine3d::InstanceFlag::FaceCameraAroundUpAxis)) {

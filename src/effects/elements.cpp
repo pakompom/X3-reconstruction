@@ -42,7 +42,7 @@ void EffectSystem::configureCut(Effect& e, Element& el, const ElementDefinition&
     if (!cut) {
         return;
     }
-    parent.cut = cut;
+    parent.cutId = cut->id;
     for (std::size_t index = 0; index < cut->paths.size(); ++index) {
         auto& path = cut->paths[index];
         if (path.bodyOrCutId == -1) {
@@ -55,7 +55,7 @@ void EffectSystem::configureCut(Effect& e, Element& el, const ElementDefinition&
         }
         data_.graph.attach(*instance, parent);
         instance->name.overwrite({});
-        instance->cut = cut;
+        instance->cutId = cut->id;
         instance->pathIndex = static_cast<Word>(index);
         instance->cutIndex = 1;
         sector::applySpecialBodyFlags(data_, *instance);

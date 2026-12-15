@@ -101,8 +101,8 @@ void SectorWorld::startDockAnimation(SectorObject& owner, int index, int shipCla
         port.flags &= ~DockPort::Open;
     }
     for (int i = 0; i < std::min<int>(port.animatedCount, port.animated.size()); ++i) {
-        if (auto* instance = port.animated[i]; instance && instance->cut) {
-            data.graph.jobs.start(*instance, *instance->cut, instance->pathIndex, first, last, running);
+        if (auto* instance = port.animated[i]) {
+            data.graph.jobs.restart(*instance, first, last, running);
         }
     }
 }

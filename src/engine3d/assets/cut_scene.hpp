@@ -91,7 +91,22 @@ struct Cut {
     std::vector<MotionPath> paths;
     Vec3 position{};
     Basis rotation{};
-    bool unloaded{};
+
+    const MotionPath* path(Word index) const {
+        return index >= 0 && static_cast<std::size_t>(index) < paths.size() ? &paths[index] : nullptr;
+    }
+
+    // J3D_FindPathByBodyOrCutId / J3D_FindPathBySerial. Linux 0x08092390, 0x080923e0 | Windows 0x004b00d0, 0x004b0100
+    // Search backwards so the last duplicate wins.
+    Word findPath(Word key, bool bySerial = false) const {
+        for (auto i = paths.size(); i > 0; --i) {
+            const auto& entry = paths[i - 1];
+            if ((bySerial ? entry.serial : entry.bodyOrCutId) == key) {
+                return static_cast<Word>(i - 1);
+            }
+        }
+        return -1;
+    }
 };
 
 // These calls reach the external B3D body/cut registry and the mesh body loader.

@@ -63,8 +63,8 @@ private:
     InstrumentScene& instances_;
     const sector::GalaxyRoutes& routes_;
     GalaxyMapStory& story_;
-    InstanceRef addMarker(SceneRef, Word bodyId, Word path);
-    void populate(SceneRef, const engine3d::Cut&, Word sectorBody);
+    InstanceRef addMarker(SceneRef, Word bodyId, Word name);
+    void populate(SceneRef, Word sectorBody);
 };
 
 } // namespace x3::presentation

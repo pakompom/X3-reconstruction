@@ -31,9 +31,9 @@ public:
     engine3d::RenderDefinitions rendering;
     engine3d::TextureAnimations animations;
     engine3d::BodyStore bodies;
-    engine3d::SceneGraph graph;
     types::ObjectDatabase objects;
     engine3d::TableScenes scenes;
+    engine3d::SceneGraph graph;
 
 private:
     int language_;

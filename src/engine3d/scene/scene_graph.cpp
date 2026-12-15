@@ -106,14 +106,14 @@ void bodyAnimations(SceneInstance& node, const ModelBody& body, const RenderDefi
 }
 }
 
-SceneGraph::SceneGraph(BodyStore& bodies) : bodies_(bodies) {}
+SceneGraph::SceneGraph(BodyStore& bodies, const TableScenes& cuts) : jobs(*this, cuts), bodies_(bodies) {}
 
 // Linux 0x08084fd0 | Windows 0x004a4f30
 JobScene* SceneGraph::createScene() {
     return allocateScene(0);
 }
 
-JobScene* SceneGraph::findScene(Word id) {
+JobScene* SceneGraph::findScene(Word id) const {
     auto* entry = sceneIds_.find(id);
     return entry ? &**entry : nullptr;
 }

@@ -55,8 +55,10 @@ SceneInstance* directChild(SceneInstance& root, int index, int body) {
 // Linux 0x08082c10 | Windows 0x004a2a50
 SceneInstance* findPathSerial(SceneInstance& parent, const Cut& cut, int serial) {
     for (auto* child : parent.children) {
-        if (child->cut == &cut && child->path() && child->path()->serial == serial) {
-            return child;
+        if (child->cutId == cut.id) {
+            if (auto* path = cut.path(child->pathIndex); path && path->serial == serial) {
+                return child;
+            }
         }
         if (auto* instance = findPathSerial(*child, cut, serial)) {
             return instance;
@@ -90,8 +92,8 @@ struct CutBuilder {
     void resolveParentPaths(SceneInstance& root, const Cut& cut) {
         auto children = root.children;
         for (auto* child : children) {
-            auto* p = child->path();
-            if (!p || child->cut != &cut || p->parent < 0) {
+            auto* p = child->cutId == cut.id ? cut.path(child->pathIndex) : nullptr;
+            if (!p || p->parent < 0) {
                 continue;
             }
             auto* parent = findPathSerial(root, cut, p->parent);

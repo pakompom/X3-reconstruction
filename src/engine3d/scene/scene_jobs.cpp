@@ -1,5 +1,7 @@
 #include "scene_jobs.hpp"
 
+#include "engine3d/assets/table_scenes.hpp"
+#include "scene_graph.hpp"
 #include "system/ascii.hpp"
 
 #include <algorithm>
@@ -11,18 +13,42 @@ namespace {
 
 using system::startsIgnoreCase;
 
+// Windows follows the current item's next link after CutEvent returns. A script
+// can remove earlier entries, compact the list, or destroy its owner entirely.
+template <class T, class Visit, class Alive>
+bool visitInOrder(const std::vector<T*>& list, const std::size_t& storyCalls, Visit visit, Alive ownerAlive) {
+    for (std::size_t i = 0; i < list.size();) {
+        auto* current = list[i++];
+        if (!current) {
+            continue;
+        }
+        const auto before = storyCalls;
+        visit(*current);
+        if (before != storyCalls && !ownerAlive()) {
+            return false;
+        }
+        // Even a later camera command can compact holes left by an earlier callback.
+        if (i > list.size() || list[i - 1] != current) {
+            auto it = std::ranges::find(list, current);
+            i = it == list.end() ? i - 1 : std::size_t(it - list.begin()) + 1;
+        }
+    }
+    return true;
+}
+
 std::string_view trimLeft(std::string_view text) {
     auto first = text.find_first_not_of(" \t");
     return first == text.npos ? std::string_view{} : text.substr(first);
 }
 
 // Linux 0x08082b90, 0x08082c80 | Windows 0x004a29c0, 0x004a2ab0
-template <class Match> SceneInstance* findInTree(SceneInstance& node, const Match& match) {
-    if (auto path = node.path(); node.cut && node.cut->id && path && match(*path)) {
+template <class Match>
+SceneInstance* findInTree(const SceneJobs& jobs, SceneInstance& node, const Match& match) {
+    if (auto* path = jobs.path(node); path && match(*path)) {
         return &node;
     }
     for (auto* child : node.children) {
-        if (auto found = findInTree(*child, match)) {
+        if (auto found = findInTree(jobs, *child, match)) {
             return found;
         }
     }
@@ -42,12 +68,12 @@ SceneInstance* constraintTarget(SceneInstance& node, const SceneJobs& jobs, Word
     auto match = [&](const MotionPath& path) { return path.serial == serial; };
     // Earlier siblings are visited nearest-first, recursively, before the following siblings.
     for (auto it = here; it != siblings.begin();) {
-        if (auto hit = findInTree(**--it, match)) {
+        if (auto hit = findInTree(jobs, **--it, match)) {
             return hit;
         }
     }
     for (auto it = here + 1; it != siblings.end(); ++it) {
-        if (auto hit = findInTree(**it, match)) {
+        if (auto hit = findInTree(jobs, **it, match)) {
             return hit;
         }
     }
@@ -89,11 +115,16 @@ std::optional<SpeechInterval> speechInterval(const Cut& cut, Word marker) {
     return interval;
 }
 
-const MotionPath* SceneInstance::path() const {
-    if (!cut || pathIndex < 0 || static_cast<std::size_t>(pathIndex) >= cut->paths.size()) {
-        return nullptr;
-    }
-    return &cut->paths[pathIndex];
+const MotionPath* SceneJobs::path(const SceneInstance& node) const {
+    auto* cut = node.cutId ? cuts_.findLoadedCut(node.cutId) : nullptr;
+    return cut ? cut->path(node.pathIndex) : nullptr;
+}
+
+// B3DB_FindInstByPathName. Linux 0x08082c80 | Windows 0x004a2ab0
+SceneInstance* SceneJobs::findByPathName(SceneInstance& root, std::string_view name) const {
+    return findInTree(*this, root, [&](const MotionPath& candidate) {
+        return !candidate.name.empty() && system::equalIgnoreCase(candidate.name, name);
+    });
 }
 
 // Linux 0x08084660 | Windows 0x004a41f0
@@ -165,16 +196,17 @@ void transformInstanceByCut(SceneInstance& node, const Cut& cut) {
 // Linux 0x0808c0a0, 0x0808c310 | Windows 0x004aac60, 0x004aae60
 bool SceneJobs::start(SceneInstance& node, const Cut& cut, Word index, Word startTime, Word endTime,
                       bool preserveTime) {
-    if (index < 0 || static_cast<std::size_t>(index) >= cut.paths.size()) {
+    auto* path = cut.path(index);
+    if (!path) {
         return false;
     }
     Word elapsed = sub(node.updateClock, node.startClock);
     Word oldTime = node.jobFlags & JobFlag::Reverse
                        ? std::max(node.pathStart, sub(add(node.pathStart, node.pathEnd), elapsed))
                        : std::min(node.pathEnd, elapsed);
-    node.cut = &cut;
+    node.cutId = cut.id;
     node.pathIndex = index;
-    node.cockpit = cut.paths[index].cockpit;
+    node.cockpit = path->cockpit;
     node.jobFlags =
         (node.jobFlags & ~(JobFlag::Stopped | JobFlag::Rebased | JobFlag::Reverse)) | JobFlag::Active;
     if (startTime > 0 && endTime >= 0 && startTime > endTime) {
@@ -183,7 +215,7 @@ bool SceneJobs::start(SceneInstance& node, const Cut& cut, Word index, Word star
         node.pathEnd = startTime;
     } else {
         node.pathStart = startTime;
-        node.pathEnd = endTime > 0 ? endTime : lastKeyTime(cut.paths[index]);
+        node.pathEnd = endTime > 0 ? endTime : lastKeyTime(*path);
     }
     Word time = node.pathStart;
     if (preserveTime) {
@@ -205,16 +237,19 @@ bool SceneJobs::start(SceneInstance& node, const Cut& cut, Word index, Word star
     }
     node.startClock = sub(clock, time);
     node.updateClock = clock;
-    evaluate(node, time);
+    evaluate(node, cut, *path, time);
     return true;
+}
+
+bool SceneJobs::restart(SceneInstance& node, Word startTime, Word endTime, bool preserveTime) {
+    auto* cut = cuts_.findLoadedCut(node.cutId);
+    return cut && start(node, *cut, node.pathIndex, startTime, endTime, preserveTime);
 }
 
 // Linux 0x0808c350, 0x08092390 | Windows J3D_JobAllocB inlined; 0x004b00d0 (reverse path lookup)
 bool SceneJobs::startByBody(SceneInstance& node, const Cut& cut, Word body) {
-    for (auto i = cut.paths.size(); i > 0; --i) {
-        if (cut.paths[i - 1].bodyOrCutId == body) {
-            return start(node, cut, static_cast<Word>(i - 1));
-        }
+    if (auto index = cut.findPath(body); index >= 0) {
+        return start(node, cut, index);
     }
     if (report) {
         report("J3D_JobAllocB: body ID missing in cut");
@@ -223,22 +258,18 @@ bool SceneJobs::startByBody(SceneInstance& node, const Cut& cut, Word body) {
 }
 
 // Linux 0x0808abd0 | Windows 0x004a9dc0
-Word SceneJobs::evaluate(SceneInstance& node, Word time) {
-    auto* path = node.path();
-    if (!path) {
-        return 0;
-    }
+void SceneJobs::evaluate(SceneInstance& node, const Cut& cut, const MotionPath& path, Word time) {
     time = std::max<Word>(0, time);
     Word left = sub(node.pathEnd, time);
     if (node.jobFlags & JobFlag::Reverse) {
         time = std::max<Word>(0, add(node.pathStart, left));
-    } else if (!(node.jobFlags & JobFlag::IgnoreLastKey) && lastKeyTime(*path) < node.pathEnd) {
-        left = sub(lastKeyTime(*path), time);
+    } else if (!(node.jobFlags & JobFlag::IgnoreLastKey) && lastKeyTime(path) < node.pathEnd) {
+        left = sub(lastKeyTime(path), time);
     }
-    auto sample = sampleTracks(*path, time, report);
-    if (!path->constraints.empty()) {
+    auto sample = sampleTracks(path, time, report);
+    if (!path.constraints.empty()) {
         // ORIGINAL_BEHAVIOR: Only the first constraint's path ID is used. Every weight is ignored.
-        if (auto* target = constraintTarget(node, *this, path->constraints.front().path)) {
+        if (auto* target = constraintTarget(node, *this, path.constraints.front().path)) {
             node.position = target->worldPosition;
         }
     } else {
@@ -289,15 +320,14 @@ Word SceneJobs::evaluate(SceneInstance& node, Word time) {
             node.linkedCamera()->focus = *sample.focus;
         }
     }
-    transformInstanceByCut(node, *node.cut);
+    transformInstanceByCut(node, cut);
     if ((node.jobFlags & JobFlag::CameraLink) && node.linkedCamera()) {
         node.linkedCamera()->position = node.position;
         node.linkedCamera()->rotation = node.rotation;
     }
     if (left <= 0) {
         Word duration = sub(node.pathEnd, node.pathStart);
-        if (((node.jobFlags & JobFlag::Loop) || (node.cut->flags & 4) || (path->flags & 0x100)) &&
-            duration > 0) {
+        if (((node.jobFlags & JobFlag::Loop) || (cut.flags & 4) || (path.flags & 0x100)) && duration > 0) {
             node.startClock = sub(sub(clock, node.pathStart), sub(0, left) % duration);
             node.updateClock = clock;
         } else {
@@ -310,7 +340,6 @@ Word SceneJobs::evaluate(SceneInstance& node, Word time) {
             }
         }
     }
-    return left;
 }
 
 // B3D_LightSetColor. Linux 0x08084940 | Windows 0x004a43e0
@@ -334,18 +363,28 @@ void SceneJobs::stop(SceneInstance& node) {
 
 // Linux 0x0808c450, 0x08097810 | Windows 0x004aaf50 (remaining-time calculation)
 Word SceneJobs::remaining(const SceneInstance& node) const {
-    auto path = node.path();
-    if (!path || !node.cut->id || !JobFlag::running(node.jobFlags)) {
+    auto* cut = JobFlag::running(node.jobFlags) ? cuts_.findLoadedCut(node.cutId) : nullptr;
+    if (!cut) {
         return 0;
     }
     Word elapsed = sub(node.updateClock, node.startClock);
     Word remaining = sub(node.pathEnd, elapsed);
-    return node.jobFlags & JobFlag::IgnoreLastKey ? remaining
-                                                  : std::min(remaining, sub(lastKeyTime(*path), elapsed));
+    if (node.jobFlags & JobFlag::IgnoreLastKey) {
+        return remaining;
+    }
+    const auto* track = cut->path(node.pathIndex);
+    return track ? std::min(remaining, sub(lastKeyTime(*track), elapsed)) : 0;
+}
+
+bool SceneJobs::sendEvent(SceneInstance& node, std::string_view name, Word value) {
+    const auto id = node.id;
+    ++storyCalls_;
+    storyCutEvent(node.frameEvent, name, value);
+    return graph_.find(id) == &node;
 }
 
 // Linux 0x0808c710 | Windows 0x004ab1c0
-void SceneJobs::executeTrackCommand(SceneInstance& node, const MotionPath& path, std::size_t index) {
+bool SceneJobs::executeTrackCommand(SceneInstance& node, const MotionPath& path, std::size_t index) {
     const auto& event = path.events[index];
     std::string_view command = event.command;
     if (startsIgnoreCase(command, "camera ")) {
@@ -354,27 +393,24 @@ void SceneJobs::executeTrackCommand(SceneInstance& node, const MotionPath& path,
         name = name.substr(0, name.find(' '));
         if (node.scene) {
             for (auto* root : node.scene->instances) {
-                if (root->cut && node.cut && root->cut->id == node.cut->id) {
+                if (root->cutId == node.cutId) {
                     root->jobFlags &= ~JobFlag::CameraLink;
                 }
             }
         }
         if (node.parent || node.scene) {
             const auto& group = node.parent ? node.parent->children : node.scene->instances.ordered();
-            auto match = [&](const MotionPath& candidate) {
-                return !candidate.name.empty() && system::equalIgnoreCase(candidate.name, name);
-            };
             for (auto* root : group) {
-                if (auto found = findInTree(*root, match)) {
+                if (auto found = findByPathName(*root, name)) {
                     found->jobFlags |= JobFlag::CameraLink;
-                    return;
+                    return true;
                 }
             }
         }
         if (report) {
             report("B3DB_FindInstByPathName: camera path missing");
         }
-        return;
+        return true;
     }
     Word value = 0;
     std::string_view name;
@@ -406,58 +442,81 @@ void SceneJobs::executeTrackCommand(SceneInstance& node, const MotionPath& path,
             auto message = std::string("Unknown nodetrack command [") + event.command + "]";
             report(message.c_str());
         }
-        return;
+        return true;
     }
     if (node.frameEvent && storyCutEvent) {
-        storyCutEvent(node.frameEvent, name, (node.jobFlags & JobFlag::Rebased) ? -1 : value);
+        return sendEvent(node, name, (node.jobFlags & JobFlag::Rebased) ? -1 : value);
     }
+    return true;
 }
 
-// Linux 0x0808c290 | Windows 0x004aadd0
+// J3D_RunPathEventsAtFrame. Linux 0x0808c290 | Windows 0x004aadd0
 void SceneJobs::runEventsAtFrame(SceneInstance& node, Word time) {
-    auto path = node.path();
-    if (!path || !node.cut->id) {
-        return;
-    }
-    for (std::size_t i = 0; i < path->events.size(); ++i) {
-        if (path->events[i].time == time) {
-            executeTrackCommand(node, *path, i);
+    runEvents(node, time, std::nullopt);
+}
+
+bool SceneJobs::runEvents(SceneInstance& node, Word now, std::optional<Word> previous) {
+    // Keep this frame's event track even if a callback starts another job.
+    // Reacquire it by ID because the callback can also unload the cut.
+    const auto cutId = node.cutId;
+    const auto index = node.pathIndex;
+    auto eventTrack = [&] {
+        auto* cut = cuts_.findLoadedCut(cutId);
+        return cut ? cut->path(index) : nullptr;
+    };
+    if (previous && node.frameEvent && storyCutEvent) {
+        // Frame callbacks cover [previous, now) before any track commands.
+        auto t = std::int64_t{1};
+        if (*previous > 1) {
+            t += ((std::int64_t(*previous) - 1 + 32) / 33) * 33;
+        }
+        for (; t < now && node.frameEvent; t += 33) {
+            if (!sendEvent(node, "frame", static_cast<Word>(t / 33 + 1))) {
+                return false;
+            }
         }
     }
+    auto* track = eventTrack();
+    for (std::size_t i = 0; track && i < track->events.size(); ++i) {
+        const auto time = track->events[i].time;
+        // Startup runs the exact key. Playback checks the live end time at each key.
+        if (previous ? *previous < time && time <= now && time <= node.pathEnd : time == now) {
+            if (!executeTrackCommand(node, *track, i)) {
+                return false;
+            }
+            track = eventTrack();
+        }
+    }
+    return true;
 }
 
 // Linux 0x0808cd70 | Windows 0x004ab570
 void SceneJobs::processFrame(SceneInstance& node) {
-    for (auto* child : node.children) {
-        processFrame(*child);
+    if (!node.children.empty()) {
+        const auto id = node.id;
+        if (!visitInOrder(
+                node.children, storyCalls_, [this](auto& child) { processFrame(child); },
+                [&] { return graph_.find(id) == &node; })) {
+            return;
+        }
     }
-    auto path = node.path();
-    if (path && node.cut->id && !(node.jobFlags & JobFlag::Stopped)) {
+    auto* cut = node.cutId && !(node.jobFlags & JobFlag::Stopped) ? cuts_.findLoadedCut(node.cutId) : nullptr;
+    if (auto* track = cut ? cut->path(node.pathIndex) : nullptr) {
         Word previous = sub(node.updateClock, node.startClock);
         Word now = sub(clock, node.startClock);
         node.updateClock = clock;
-        if (!path->events.empty()) {
-            // ORIGINAL_BEHAVIOR: The 33-ms callbacks require an event track, precede its commands,
-            // and cover [previous,now). The commands themselves cover (previous,now].
-            if (node.frameEvent && storyCutEvent) {
-                auto t = std::int64_t{1};
-                if (previous > 1) {
-                    t += ((std::int64_t(previous) - 1 + 32) / 33) * 33;
-                }
-                for (; t < now; t += 33) {
-                    storyCutEvent(node.frameEvent, "frame", static_cast<Word>(t / 33 + 1));
-                }
+        if (previous < now && !track->events.empty()) {
+            const auto cutId = node.cutId;
+            if (!runEvents(node, now, previous)) {
+                return;
             }
-            for (std::size_t i = 0; i < path->events.size(); ++i) {
-                auto t = path->events[i].time;
-                if (previous < t && t <= now && t <= node.pathEnd) {
-                    executeTrackCommand(node, *path, i);
-                }
-            }
+            // J3D_EvaluatePathJob uses the original cut and the current path index.
+            cut = cuts_.findLoadedCut(cutId);
+            track = cut ? cut->path(node.pathIndex) : nullptr;
         }
         node.jobFlags &= ~JobFlag::Rebased;
-        if (JobFlag::running(node.jobFlags)) {
-            evaluate(node, now);
+        if (track && JobFlag::running(node.jobFlags)) {
+            evaluate(node, *cut, *track, now);
         }
     }
     if ((node.jobFlags & JobFlag::CameraLink) && linkedForUpdate.size() < 1024) {
@@ -488,17 +547,16 @@ void SceneJobs::stopTake(AnimationTake& take) {
 void SceneJobs::update(Word gameClock) {
     clock = gameClock;
     linkedForUpdate.clear();
-    for (auto* node : detached) {
-        processFrame(*node);
-    }
-    for (auto* scene : scenes) {
-        for (auto* node : scene->instances) {
-            processFrame(*node);
+    auto process = [this](SceneInstance& node) { processFrame(node); };
+    auto processScene = [&](JobScene& scene) {
+        const auto id = scene.id;
+        auto alive = [&] { return graph_.findScene(id) == &scene; };
+        if (visitInOrder(scene.instances.ordered(), storyCalls_, process, alive)) {
+            visitInOrder(scene.cameras, storyCalls_, process, alive);
         }
-        for (auto* node : scene->cameras) {
-            processFrame(*node);
-        }
-    }
+    };
+    visitInOrder(detached, storyCalls_, process, [] { return true; });
+    visitInOrder(scenes, storyCalls_, processScene, [] { return true; });
     for (auto* source : linkedForUpdate) {
         if (auto target = source->linkedCamera()) {
             target->position = source->position;
@@ -506,7 +564,7 @@ void SceneJobs::update(Word gameClock) {
         }
     }
     for (auto* take : takes) {
-        if (!take->cut || !take->cut->id) {
+        if (!take->cutId) {
             continue;
         }
         bool active = false;
@@ -519,7 +577,7 @@ void SceneJobs::update(Word gameClock) {
                 active |= JobFlag::running(node->jobFlags);
             }
         }
-        if (take->state == 2 && !take->cut->unloaded && !take->instances.empty() && !active) {
+        if (take->state == 2 && !active && !take->instances.empty() && cuts_.findLoadedCut(take->cutId)) {
             stopTake(*take);
         }
     }

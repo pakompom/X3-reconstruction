@@ -18,14 +18,14 @@ struct SceneView;
 
 class SceneGraph {
 public:
-    explicit SceneGraph(BodyStore& bodies);
+    SceneGraph(BodyStore& bodies, const TableScenes& cuts);
     SceneGraph(const SceneGraph&) = delete;
     SceneGraph& operator=(const SceneGraph&) = delete;
 
     void reset(bool newCatalog = false);
     JobScene* createScene();
     JobScene* createSceneWithId(Word id);
-    JobScene* findScene(Word id);
+    JobScene* findScene(Word id) const;
     void setActive(JobScene& scene, bool active);
     void destroy(JobScene& scene);
 

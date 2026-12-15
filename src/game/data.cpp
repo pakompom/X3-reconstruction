@@ -9,8 +9,8 @@ namespace x3 {
 
 GameData::GameData(std::filesystem::path root, int language)
     : assets(std::move(root)), models(engine3d::ResourceCatalog::Initialization::Deferred),
-      bodies(assets, models, rendering, language), graph(bodies), scenes(assets, models, objects, language),
-      language_(language) {
+      bodies(assets, models, rendering, language), scenes(assets, models, objects, language),
+      graph(bodies, scenes), language_(language) {
     graph.textureAnimations = &animations;
     scenes.meshBackend = &bodies;
     models.reloadLensflaresAndDummies = [this] { reloadLensflaresAndDummies(); };

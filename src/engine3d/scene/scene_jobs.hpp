@@ -37,6 +37,8 @@ struct InstanceTexture {
 };
 
 struct JobScene;
+class SceneGraph;
+class TableScenes;
 
 enum class CameraViewport { Released, Allocated, Updated };
 
@@ -105,7 +107,13 @@ struct SceneInstance {
     Word detailThreshold{};
 
     std::vector<InstanceTexture> textures;
-    const Cut* cut{};
+
+    JobScene* scene{};
+    SceneInstance* parent{};
+    // The animation pass visits children and tests the job on every instance.
+    std::vector<SceneInstance*> children;
+    Word cutId{};
+    std::uint32_t jobFlags{};
     Word pathIndex{};
     Word cockpit{};
     Word frameEvent{};
@@ -117,7 +125,6 @@ struct SceneInstance {
     Word pathStart{};
     Word pathEnd{};
     std::uint32_t flags{};
-    std::uint32_t jobFlags{};
 
     Vec3 position{};
     Vec3 velocity{};
@@ -138,10 +145,6 @@ struct SceneInstance {
     Vec3 collisionCenter{};
     SceneInstance* collisionPartner{};
 
-    JobScene* scene{};
-    SceneInstance* parent{};
-    std::vector<SceneInstance*> children;
-
     system::RecordPtr<DeviceLight, 6, 108> deviceLight;
     CameraViewport deviceViewport{};
 
@@ -149,8 +152,6 @@ struct SceneInstance {
         setIdentity(rotation);
         setIdentity(worldRotation);
     }
-
-    const MotionPath* path() const;
 
     SceneInstance* linkedCamera() const {
         return linkedCamera_;
@@ -270,7 +271,7 @@ struct AnimationTake {
     Word id{};
     JobScene* scene{};
     SceneInstance* camera{};
-    const Cut* cut{};
+    Word cutId{};
     using InstanceArray = std::vector<SceneInstance*, system::RecordAllocator<SceneInstance*, 4, 4>>;
     InstanceArray instances;
 
@@ -300,6 +301,8 @@ struct SpeechInterval {
 std::optional<SpeechInterval> speechInterval(const Cut& cut, Word marker);
 
 struct SceneJobs {
+    SceneJobs(const SceneGraph& graph, const TableScenes& cuts) : graph_(graph), cuts_(cuts) {}
+
     Word clock{};
     std::vector<SceneInstance*> detached;
     std::vector<JobScene*> scenes;
@@ -310,19 +313,29 @@ struct SceneJobs {
     std::function<void(SceneInstance&)> updateDeviceLight{updateLightParameters};
     Diagnostic report{};
 
+    const MotionPath* path(const SceneInstance& instance) const;
+    SceneInstance* findByPathName(SceneInstance& root, std::string_view name) const;
     bool start(SceneInstance& instance, const Cut& cut, Word pathIndex, Word startTime = 0, Word endTime = 0,
                bool preserveTime = false);
+    bool restart(SceneInstance& instance, Word startTime = 0, Word endTime = 0, bool preserveTime = false);
     bool startByBody(SceneInstance& instance, const Cut& cut, Word body);
     void stop(SceneInstance& instance);
     void setLightColor(SceneInstance& light, Vec3 color) const;
-    Word evaluate(SceneInstance& instance, Word time);
     Word remaining(const SceneInstance& instance) const;
     Word remaining(const AnimationTake& take) const;
-    void processFrame(SceneInstance& root);
     void update(Word gameClock);
     void stopTake(AnimationTake& take);
     void runEventsAtFrame(SceneInstance& instance, Word time);
-    void executeTrackCommand(SceneInstance& instance, const MotionPath& path, std::size_t index);
+
+private:
+    const SceneGraph& graph_;
+    const TableScenes& cuts_;
+    std::size_t storyCalls_{};
+    void evaluate(SceneInstance& instance, const Cut& cut, const MotionPath& path, Word time);
+    void processFrame(SceneInstance& root);
+    bool sendEvent(SceneInstance& instance, std::string_view name, Word value);
+    bool runEvents(SceneInstance& instance, Word time, std::optional<Word> previous);
+    bool executeTrackCommand(SceneInstance& instance, const MotionPath& path, std::size_t index);
 };
 
 void setInvisible(SceneInstance& node, bool invisible);

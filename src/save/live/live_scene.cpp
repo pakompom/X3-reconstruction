@@ -127,12 +127,12 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
         }
         field(record.replyEngine, instance.replyEngine);
         field(record.replyCall, instance.replyCookie);
+        field(record.cutId, instance.cutId);
         field(record.pathIndex, instance.pathIndex);
         if constexpr (loading) {
             if (record.name) {
                 instance.name = system::GameString<0>(*record.name, true);
             }
-            instance.cut = data.scenes.restoreCutReference(record.cutId);
             instance.setLinkedCamera(data.graph.find(record.linkedJobInstance));
             instance.textures.resize(record.textures.size());
             if (instance.soundId) {
@@ -148,7 +148,6 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
             if (instance.name.hasValue()) {
                 record.name = instance.name.view();
             }
-            record.cutId = id(instance.cut);
             record.linkedJobInstance = id(instance.linkedCamera());
             record.textures.resize(instance.textures.size());
         }
@@ -204,6 +203,7 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
 
     // B3D_SaveGame and B3D_LoadGame, TAKE. Linux 0x08071520, 0x08072740 | Windows 0x00492600, 0x00493a30
     void take(SceneTake& record, engine3d::AnimationTake& live) {
+        field(record.cutId, live.cutId);
         field(record.position, live.position);
         field(record.rotation, live.rotation);
         field(record.velocity, live.velocity);
@@ -212,7 +212,6 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
         field(record.callbackGroup, live.replyEngine);
         field(record.callbackCookie, live.replyCookie);
         if constexpr (loading) {
-            live.cut = data.scenes.restoreCutReference(record.cutId);
             live.scene = data.graph.findScene(record.sceneId);
             live.camera = data.graph.find(record.cameraId);
             live.instances.clear();
@@ -222,17 +221,14 @@ template <bool loading> struct GraphFields : detail::LiveFields<loading> {
             }
         } else {
             record.id = live.id;
-            record.cutId = id(live.cut);
             record.sceneId = id(live.scene);
             record.cameraId = id(live.camera);
-            record.instances.clear();
-            for (const auto* instance : live.instances) {
-                record.instances.push_back(id(instance));
-            }
-            // ST_StartFromIndex indexes both TAKE and STAK by the current cut's path count.
-            // A reloaded cut can have more paths than the take originally instantiated.
-            if (live.cut && live.cut->id && live.cut->paths.size() > record.instances.size()) {
-                record.instances.resize(live.cut->paths.size());
+            // The take owns its instances even after eviction. Retail also indexes
+            // TAKE and STAK by the current path count when restarting a changed cut.
+            const auto* cut = data.scenes.findLoadedCut(live.cutId);
+            record.instances.assign(std::max(live.instances.size(), cut ? cut->paths.size() : 0), 0);
+            for (std::size_t i = 0; i < live.instances.size(); ++i) {
+                record.instances[i] = id(live.instances[i]);
             }
         }
     }
@@ -295,7 +291,9 @@ void captureSceneGraph(GameData& data, SceneState& image) {
         }
     }
     image.cuts.clear();
-    for (const auto& [key, cut] : data.scenes.loadedCuts()) {
+    const auto& cuts = data.scenes.loadedCuts();
+    for (auto key = cuts.nextKey(); key; key = cuts.nextKey(key)) {
+        const auto& cut = *cuts.find(key);
         if (cut.flags & 1) {
             auto& record = image.cuts.emplace_back();
             record.id = key;

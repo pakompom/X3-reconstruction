@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <optional>
 
 namespace x3::presentation {
 namespace {
@@ -21,22 +22,14 @@ Word sectorPathName(Coord c) {
     return 100 * (c.x + 1) + c.y + 1;
 }
 
-// J3D_FindPathByBodyOrCutId searches from the end so duplicate IDs select the last path.
-int findPath(const Cut& cut, Word body) {
-    for (std::size_t n = cut.paths.size(); n; --n) {
-        if (cut.paths[n - 1].bodyOrCutId == body) {
-            return static_cast<int>(n - 1);
-        }
+// Story queries between markers can unload the map. Keep positions by value.
+std::optional<engine3d::Vec3> firstPosition(const TableScenes& scenes, Word name) {
+    const auto* cut = scenes.findLoadedCut(kGalaxyCut);
+    const auto* path = cut ? cut->path(cut->findPath(name)) : nullptr;
+    if (!path || path->position.empty()) {
+        return {};
     }
-    return -1;
-}
-
-const engine3d::Vec3* firstPosition(const Cut& cut, Word name) {
-    const int path = findPath(cut, name);
-    if (path < 0 || cut.paths[path].position.empty()) {
-        return nullptr;
-    }
-    return &cut.paths[path].position.front().position;
+    return path->position.front().position;
 }
 
 struct Projection {
@@ -69,7 +62,9 @@ Word interpolate(Word from, Word to, Word t) {
 } // namespace
 
 // ID_BuildGalaxyMap. Linux 0x08137070 | Windows 0x0041fa30
-InstanceRef GalaxyMap::addMarker(SceneRef scene, Word body, Word path) {
+InstanceRef GalaxyMap::addMarker(SceneRef scene, Word body, Word name) {
+    const auto* cut = scenes_.findLoadedCut(kGalaxyCut);
+    const int path = cut ? cut->findPath(name) : -1;
     if (path < 0) {
         return {};
     }
@@ -86,7 +81,7 @@ InstanceRef GalaxyMap::addMarker(SceneRef scene, Word body, Word path) {
 }
 
 // ID_BuildGalaxyMap. Linux 0x08137070 | Windows 0x0041fa30
-void GalaxyMap::populate(SceneRef scene, const engine3d::Cut& cut, Word sectorBody) {
+void GalaxyMap::populate(SceneRef scene, Word sectorBody) {
     for (int x = 0; x < kWidth; ++x) {
         for (int y = 0; y < kHeight; ++y) {
             const Coord here{x, y};
@@ -95,15 +90,15 @@ void GalaxyMap::populate(SceneRef scene, const engine3d::Cut& cut, Word sectorBo
             }
             auto& image = sectors_[x][y];
             Word sectorPath = sectorPathName(here);
-            image.body = addMarker(scene, sectorBody, findPath(cut, sectorPath));
+            image.body = addMarker(scene, sectorBody, sectorPath);
             // ORIGINAL_BEHAVIOR: Routes can have six exits, but the map only draws the first four.
             for (int gate = 0; gate < 4; ++gate) {
                 Coord destination{};
                 int arrivalGate;
                 if (story_.gateVisible(here, gate) &&
                     routes_.getGateDestination(here, gate, destination, arrivalGate)) {
-                    image.gates[gate] = addMarker(
-                        scene, 551, findPath(cut, sectorPath * 10000 + sectorPathName(destination)));
+                    image.gates[gate] =
+                        addMarker(scene, 551, sectorPath * 10000 + sectorPathName(destination));
                 }
             }
         }
@@ -120,12 +115,11 @@ bool GalaxyMap::build(SceneRef scene, GalaxyMapCamera& camera, std::variant<engi
     for (int i = 0; i < shapeCount; ++i) {
         shapes[i] = scenes_.bodyId("effects/menugfx/galaxy_map_sector_" + std::to_string(i));
     }
-    const auto* cut = scenes_.loadCut(kGalaxyCut);
-    if (!cut) {
+    if (!scenes_.loadCut(kGalaxyCut)) {
         return false;
     }
     if (!initialized_) {
-        populate(scene, *cut, shapes[0]);
+        populate(scene, shapes[0]);
     }
     if (valid(target) && sectors_[target.x][target.y].body.id &&
         (!from || (valid(*from) && sectors_[from->x][from->y].body.id))) {
@@ -168,7 +162,7 @@ bool GalaxyMap::build(SceneRef scene, GalaxyMapCamera& camera, std::variant<engi
             if (state >= 1 && state <= shapeCount) {
                 instances_.setBody(marker, shapes[state - 1]);
             }
-            const auto* label = firstPosition(*cut, sectorPathName(here) + 10000);
+            const auto label = firstPosition(scenes_, sectorPathName(here) + 10000);
             const auto offset = (label ? *label : instances_.position(marker)) - camera.position;
             if (!inView(offset)) {
                 continue;
@@ -229,11 +223,10 @@ bool GalaxyMap::findSector(const GalaxyMapCamera& camera, Word screenX, Word scr
 
 // ID_GetGalaxyMapNextSector. Linux 0x08137c10 | Windows 0x00420260
 bool GalaxyMap::nextSector(Coord from, MapDirection direction, bool revealAll, Coord& found) {
-    const auto* cut = scenes_.loadCut(kGalaxyCut);
-    if (!cut) {
+    if (!scenes_.loadCut(kGalaxyCut)) {
         return false;
     }
-    const auto* origin = firstPosition(*cut, sectorPathName(from));
+    const auto origin = firstPosition(scenes_, sectorPathName(from));
     if (!origin) {
         return false;
     }
@@ -250,7 +243,7 @@ bool GalaxyMap::nextSector(Coord from, MapDirection direction, bool revealAll, C
             if (vertical ? from.y == y : from.x == x) {
                 continue;
             }
-            const auto* p = firstPosition(*cut, sectorPathName(here));
+            const auto p = firstPosition(scenes_, sectorPathName(here));
             if (!p) {
                 continue;
             }

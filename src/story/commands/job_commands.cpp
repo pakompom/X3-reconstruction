@@ -11,16 +11,6 @@ namespace x3::story {
 namespace {
 using namespace engine3d;
 
-// J3D_FindPathByBodyOrCutId, J3D_FindPathBySerial (inlined). Linux 0x08092390, 0x080923e0 | Windows 0x004b00d0, 0x004b0100
-Word findPath(const Cut& cut, Word key, bool bySerial) {
-    for (std::size_t i = cut.paths.size(); i > 0; --i) {
-        if ((bySerial ? cut.paths[i - 1].serial : cut.paths[i - 1].bodyOrCutId) == key) {
-            return static_cast<Word>(i - 1);
-        }
-    }
-    return -1;
-}
-
 // J3D_GetPathPosAndRot in B3D_SysCall, J3D_GetKeyRotation. Linux 0x080923e0, 0x080918c0 | Windows 0x004b0100, 0x004af7d0
 Value positionAndRotation(const MotionPath& path, bool last, const Value* transform) {
     const auto array = transform ? transform->getIf<ArrayRef>() : std::nullopt;
@@ -132,7 +122,7 @@ std::optional<NativeResult> dispatchJobCommand(engine3d::SceneGraph& graph, engi
     case J3D_FindPath:
         // ORIGINAL_BEHAVIOR: The script receives 1 for any match, even at path index 0.
         if (auto* cut = cuts.loadCut(wordArgument(0))) {
-            result = Word(story::findPath(*cut, wordArgument(1), false) >= 0);
+            result = Word(cut->findPath(wordArgument(1)) >= 0);
         }
         break;
     case J3D_LoadCut:
@@ -163,7 +153,7 @@ std::optional<NativeResult> dispatchJobCommand(engine3d::SceneGraph& graph, engi
         }
         // ORIGINAL_BEHAVIOR: Both asynchronous variants compare serials, including J3D_JobPlayAsync.
         const bool serial = sceneCommand != J3D_JobStart && sceneCommand != J3D_JobPlay;
-        auto index = story::findPath(*cut, wordArgument(2), serial);
+        auto index = cut->findPath(wordArgument(2), serial);
         const bool ranged = sceneCommand >= J3D_JobPlay;
         if (index < 0 || !graph.jobs.start(*node, *cut, index, ranged ? wordArgument(3) : 0,
                                            ranged ? wordArgument(4) : 0)) {

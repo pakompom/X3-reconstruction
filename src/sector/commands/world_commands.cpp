@@ -93,8 +93,8 @@ SectorObject* nextChildOfType(const SectorObject& owner, MainType main, std::opt
 // O_FindByPathSerial — Linux 0x0810cc20 | Windows 0x00457f20
 // O_FindByPathBody — Linux 0x0810ccf0 | Windows 0x00457fc0
 // O_FindByPathClass — Linux 0x0810ce00 | Windows 0x004580c0
-SectorObject* findChildByPath(const SectorObject& owner, story::SectorCommand query, int value,
-                              SectorObject* previous) {
+SectorObject* findChildByPath(const SceneJobs& jobs, const SectorObject& owner, story::SectorCommand query,
+                              int value, SectorObject* previous) {
     if (previous && previous->parent != &owner) {
         previous = nullptr;
     }
@@ -110,10 +110,8 @@ SectorObject* findChildByPath(const SectorObject& owner, story::SectorCommand qu
                 if (node->pathIndex == value) {
                     return *it;
                 }
-            } else if (node->cut && node->cut->id) {
-                if (const auto* path = node->path();
-                    path &&
-                    (query == story::SA_FindObjectByPathBody ? path->bodyOrCutId : path->cockpit) == value) {
+            } else if (const auto* path = jobs.path(*node)) {
+                if ((query == story::SA_FindObjectByPathBody ? path->bodyOrCutId : path->cockpit) == value) {
                     return *it;
                 }
             }
@@ -579,7 +577,8 @@ std::optional<NativeResult> SectorWorld::dispatch(std::uint16_t code, std::span<
     case story::SA_FindObjectByPathBody:
     case story::SA_FindObjectByPathClass:
         return story::nativeReturn(
-            id(object ? findChildByPath(*object, story::SectorCommand(code), arguments[1], find(arguments[2]))
+            id(object ? findChildByPath(data.graph.jobs, *object, story::SectorCommand(code), arguments[1],
+                                        find(arguments[2]))
                       : nullptr));
 
     case story::SA_SetRenderLast:

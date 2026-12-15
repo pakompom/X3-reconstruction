@@ -74,7 +74,7 @@ void SceneGraph::releaseTakeInstances(AnimationTake& take) {
     }
     take.releaseInstanceArray();
     take.camera = nullptr;
-    take.cut = nullptr;
+    take.cutId = 0;
     take.state = 0;
 }
 
@@ -92,7 +92,7 @@ void SceneGraph::destroy(AnimationTake& take) {
 
 // J3D_TakeLoadCut. Linux 0x08091d60 | Windows 0x004afbf0
 void SceneGraph::loadTakeCut(AnimationTake& take, const Cut& cut, JobScene& scene, SceneInstance* camera) {
-    take.cut = &cut;
+    take.cutId = cut.id;
     take.scene = &scene;
     take.camera = nullptr;
     take.instances.assign(cut.paths.size(), nullptr);
@@ -165,17 +165,17 @@ bool SceneGraph::startTake(AnimationTake& take, const Cut& cut, JobScene& scene,
     if (take.state == 2) {
         jobs.stopTake(take);
     }
-    if (take.cut && take.cut->id != cut.id) {
+    if (take.cutId && take.cutId != cut.id) {
         const auto cameraId = camera ? camera->id : 0;
         releaseTakeInstances(take);
         camera = find(cameraId);
     }
     // ORIGINAL_BEHAVIOR: Restarting the same cut retains its old scene and camera.
-    if (!take.cut || !take.cut->id) {
+    if (!take.cutId) {
         loadTakeCut(take, cut, scene, camera);
-    }
-    if (!cut.id) {
-        return false;
+        if (!take.cutId) {
+            return false;
+        }
     }
     bool active = false;
     for (std::size_t i = 0; i < std::min(take.instances.size(), cut.paths.size()); ++i) {
