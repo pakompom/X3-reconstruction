@@ -229,18 +229,18 @@ void SDLInput::pollKeyboard() {
     }
 #endif
     input_.keyPressed.fill(0);
-    for (unsigned scan : releaseNextPoll_) {
-        input_.keyDown[scan] = 0;
-    }
-    releaseNextPoll_.clear();
+    // Pause can arrive without a matching key-up.
+    input_.keyDown[SDL_SCANCODE_PAUSE] = 0;
     SDL_Event events[50];
     int count = SDL_PeepEvents(events, 50, SDL_PEEKEVENT, SDL_EVENT_KEY_DOWN, SDL_EVENT_TEXT_INPUT);
     if (count < 0) {
         return;
     }
     unsigned last = 0;
-    int keyDowns = 0;
+    int transitions = 0;
     int consumed = 0;
+    // Win_PollDirectInput counts both presses and releases. Keep the remaining
+    // transitions in SDL order so a queued Shift release cannot change Shift+L into L.
     const int limit = input_.averageFps > 10 ? 1 : 4;
     for (; consumed < count; ++consumed) {
         const auto& event = events[consumed];
@@ -260,15 +260,25 @@ void SDLInput::pollKeyboard() {
         if (scan >= input_.keyDown.size()) {
             continue;
         }
+        if (event.key.repeat) {
+            last = scan;
+            continue;
+        }
+        if (transitions == limit) {
+            break;
+        }
+        ++transitions;
         if (event.type == SDL_EVENT_KEY_UP) {
+            // Preserve a short SDL tap at low FPS. Defer the release and everything
+            // after it together instead of clearing a newer press on the next poll.
             bool pressedInBatch = std::any_of(events, events + consumed, [&](const SDL_Event& previous) {
-                return previous.type == SDL_EVENT_KEY_DOWN && previous.key.scancode == event.key.scancode;
+                return previous.type == SDL_EVENT_KEY_DOWN && !previous.key.repeat &&
+                       previous.key.scancode == event.key.scancode;
             });
             if (pressedInBatch) {
-                releaseNextPoll_.push_back(scan);
-            } else {
-                input_.keyDown[scan] = 0;
+                break;
             }
+            input_.keyDown[scan] = 0;
             continue;
         }
         auto key = event.key.key;
@@ -290,22 +300,14 @@ void SDLInput::pollKeyboard() {
             grab(!SDL_GetWindowMouseGrab(window_));
             continue;
         }
-        // ORIGINAL_BEHAVIOR: The strict comparison admits two keydowns at normal FPS and five below 11 FPS.
-        if (keyDowns > limit) {
-            break;
-        }
-        ++keyDowns;
         last = scan;
         input_.keyDown[scan] = 0x80;
         scanText_[scan][0] = 0;
-        if (scan == SDL_SCANCODE_PAUSE) {
-            releaseNextPoll_.push_back(scan);
-        }
     }
-    auto mods = SDL_GetModState();
-    input_.shift = mods & SDL_KMOD_SHIFT;
-    input_.control = mods & SDL_KMOD_CTRL;
-    input_.alt = mods & SDL_KMOD_ALT;
+    const auto& held = input_.keyDown;
+    input_.shift = held[SDL_SCANCODE_LSHIFT] || held[SDL_SCANCODE_RSHIFT];
+    input_.control = held[SDL_SCANCODE_LCTRL] || held[SDL_SCANCODE_RCTRL];
+    input_.alt = held[SDL_SCANCODE_LALT] || held[SDL_SCANCODE_RALT];
     // Win_PollDirectInput (TC 0x004d5370, AP 0x004d5a90, FL 0x004ef2d0).
     // Story takes the last queued key. In SDL order W and left Ctrl would
     // both hide L and M, preventing missile use while strafing or firing.

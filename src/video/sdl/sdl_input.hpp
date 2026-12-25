@@ -38,7 +38,6 @@ private:
     double remainderY_{};
     double wheelRemainder_{};
     std::array<std::array<char, 5>, SDL_SCANCODE_COUNT> scanText_{};
-    std::vector<unsigned> releaseNextPoll_;
     bool resetButtons_{};
 #ifdef __ANDROID__
     touch::Controls controls_;
