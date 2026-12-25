@@ -375,7 +375,8 @@ SceneInstance* SectorWorld::buildObjectCutScene(int cutId, SceneInstance* root, 
             ports = object->dockPorts;
             for (std::size_t i = 0; i < ports.size(); ++i) {
                 ports[i].definition = int(i);
-                ports[i].updateTime = now_;
+                // Zero can be a future departure deadline once the game clock wraps past INT_MAX.
+                ports[i].guideUntil = now_;
             }
         }
     }
