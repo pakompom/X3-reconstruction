@@ -256,6 +256,12 @@ void SDLInput::poll() {
                 resetButtons_ = true;
                 SDL_FlushEvents(SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_CANCELED);
             }
+#else
+            // Windows completes pending movie and speech calls on deactivation,
+            // even if the game runs in the background or regains focus this poll.
+            if (lostFocus && display_.pauseMovies) {
+                display_.pauseMovies();
+            }
 #endif
         }
     }
