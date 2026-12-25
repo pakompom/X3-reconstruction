@@ -133,7 +133,8 @@ bool SystemState::S_LoadRegistrySettings(const std::filesystem::path&) {
     if (key.string("ModName", mods, 99, true)) {
         modNames.clear();
         for (std::size_t start = 0; start < mods.size();) {
-            auto end = mods.find(';', start);
+            // Only FL stores a list. A semicolon is part of the selected filename in TC and AP.
+            auto end = gameEdition() == GameEdition::FL ? mods.find(';', start) : mods.npos;
             if (end == mods.npos) {
                 end = mods.size();
             }
