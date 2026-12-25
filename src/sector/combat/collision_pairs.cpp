@@ -203,8 +203,8 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         }
     }
     const bool restricted = space.spaceFlags & SectorObject::RestrictCollisionParticipants;
-    auto eligible = [&](const SectorObject* object, bool allowSpentBullet = false) {
-        const unsigned excluded = 0x00200404 | (allowSpentBullet ? 0u : SectorObject::PendingRemoval);
+    auto eligible = [&](const SectorObject* object, bool continuingScan = false) {
+        const unsigned excluded = 0x00200404 | (continuingScan ? 0u : SectorObject::PendingRemoval);
         return object && object->parent == &space && object->instance && !(object->flags & excluded) &&
                !(object->flags2 & 0x20000) &&
                (!restricted || (object->flags2 & SectorObject::RestrictedSectorCollisions));
@@ -352,11 +352,11 @@ void SectorWorld::checkCollisions(SectorObject& space) {
     auto process = [&](SectorObject& a, SectorObject& b) {
         if (a.type == MainType::Planet) {
             planetPair(a, b);
-            return;
+            return false;
         }
         if (b.type == MainType::Planet) {
             planetPair(b, a);
-            return;
+            return false;
         }
         if (boundary(a) || boundary(b)) {
             auto& shell = boundary(a) ? a : b;
@@ -371,19 +371,21 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                     respond(shell, ship);
                 }
             }
-            return;
+            return false;
         }
         int sum = add(a.radius, b.radius);
         if ((a.type == MainType::Ship || b.type == MainType::Ship) &&
             outsideBox(a.instance->position, b.instance->position, add(wrappingProduct(3, sum), 250000))) {
-            return;
+            return false;
         }
+        bool contact = false;
         int d = distance(a.instance->position, b.instance->position);
         if (d <= fixedMul(sum, 66191) && !ignoreCollision(a, b)) {
             a.flags2 |= SectorObject::CollisionCandidateThisFrame;
             b.flags2 |= SectorObject::CollisionCandidateThisFrame;
             if (data.graph.testFilteredCollision(*a.instance, *b.instance, a.isFlyingMissile() ? a.radius : 0,
                                                  b.isFlyingMissile() ? b.radius : 0)) {
+                contact = true;
                 a.flags2 |= SectorObject::CollisionContactThisFrame;
                 b.flags2 |= SectorObject::CollisionContactThisFrame;
                 if (!((a.flags2 | b.flags2) & SectorObject::SkipCollisionResponse)) {
@@ -391,7 +393,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                     int bi = b.id;
                     respond(a, b);
                     if (!eligible(find(ai)) || !eligible(find(bi))) {
-                        return;
+                        return true;
                     }
                 }
             }
@@ -431,7 +433,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         bool landing = a.hasDockingFacilities() && b.type == MainType::Ship ? sendDockingNotice(a, b)
                                                                             : sendDockingNotice(b, a);
         if (landing) {
-            return;
+            return contact;
         }
         if (a.type == MainType::Ship && !(a.flags & 0x800)) {
             updateAvoidance(a, b, d);
@@ -439,6 +441,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         if (b.type == MainType::Ship && !(b.flags & 0x800)) {
             updateAvoidance(b, a, d);
         }
+        return contact;
     };
     for (int a = 0; a < 32; ++a) {
         const auto type = MainType(a);
@@ -484,27 +487,30 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                         continue;
                     }
                     const int secondId = second->id;
-                    const bool shot = first.type == MainType::Bullet;
-                    if (shot) {
+                    const bool pending = first.flags & SectorObject::PendingRemoval;
+                    bool contact;
+                    if (first.type == MainType::Bullet) {
                         if (!bulletPair(first, *second, first, *second)) {
                             ++j;
                             continue;
                         }
+                        contact = true;
                     } else if (second->type == MainType::Bullet) {
-                        bulletPair(*second, first, first, *second);
+                        contact = bulletPair(*second, first, first, *second);
                     } else {
-                        process(first, *second);
+                        contact = process(first, *second);
                     }
                     if (stopScan) {
                         return false;
                     }
                     if (i >= firstGroup.size() || firstGroup[i] != &first || first.id != firstId ||
-                        !eligible(&first, shot)) {
+                        !eligible(&first, pending || contact)) {
                         return true;
                     }
-                    // TC 0x0045e9b2, AP 0x0045df72, FL 0x00467d45. A spent shot
-                    // stays linked and can hit once in each remaining target type.
-                    if (shot && (first.flags & SectorObject::PendingRemoval)) {
+                    // Windows FL 0x0046738f and 0x00467d45 both advance the type,
+                    // not the actor. A pending actor can still hit once per later
+                    // type in this scan, but cannot start another scan.
+                    if (contact && (first.flags & SectorObject::PendingRemoval)) {
                         break;
                     }
                     if (j < secondGroup.size() && secondGroup[j]->id == secondId) {
