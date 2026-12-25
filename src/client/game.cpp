@@ -64,7 +64,11 @@ Game::Game(GameData& gameData, system::SystemState& systemSettings, video::Displ
     data.graph.loadOriginalTexture = [this](int id) { raster.preloadTexture(id); };
     video.flipGameFrame = [this] { X_FlipVideoBuffers(); };
     video.pauseMovies = [this] { movies.pause(); };
-    video.notifyLeave = [this] { CL_NotifyLeaveAndExit(); };
+    video.notifyLeave = [this] {
+        CL_NotifyLeaveAndExit();
+        // NotifyLeave can veto a close or schedule an exit after the fade.
+        return state.next.location == Location::Exit;
+    };
     video.relieveMemoryPressure = system::relieveMemoryPressure;
     slots.setDeviceGamma = [this](int gamma) { video.setGamma(gamma); };
     recorder.canvas = &raster;

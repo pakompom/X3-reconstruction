@@ -219,8 +219,9 @@ void SDLInput::S_WaitForSDLEvent() {
             input_.quit = true;
             return;
         }
-        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-            display_.requestClose();
+        // An accepted close needs frames to finish the fade. A veto must
+        // leave the inactive game suspended until focus actually returns.
+        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && display_.requestClose()) {
             break;
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
@@ -253,10 +254,12 @@ void SDLInput::poll() {
         if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
 #ifdef __ANDROID__
             input_.quit = true;
-#else
-            display_.requestClose();
-#endif
             return;
+#else
+            if (display_.requestClose()) {
+                return;
+            }
+#endif
         }
         if (type == SDL_EVENT_WINDOW_FOCUS_GAINED || type == SDL_EVENT_WINDOW_FOCUS_LOST) {
             lostFocus = type == SDL_EVENT_WINDOW_FOCUS_LOST;

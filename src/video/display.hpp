@@ -114,7 +114,7 @@ public:
     std::function<void()> suspendAudio;
     std::function<void()> resumeAudio;
     std::function<void()> pauseMovies;
-    std::function<void()> notifyLeave;
+    std::function<bool()> notifyLeave;
 #ifdef X3_D3D9
     std::function<void()> onLostDevice;
     std::function<void()> onResetDevice;
@@ -173,12 +173,13 @@ public:
     virtual void drawTouchControls(std::vector<touch::Vertex>&) {}
 #endif
     virtual void poll() = 0;
-    void requestClose() {
+
+    bool requestClose() {
         if (notifyLeave) {
-            notifyLeave();
-        } else {
-            input.quit = true;
+            return notifyLeave();
         }
+        input.quit = true;
+        return true;
     }
 
     virtual void fill(Rect, std::uint32_t rgb) = 0;
