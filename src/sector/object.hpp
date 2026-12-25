@@ -156,11 +156,9 @@ struct TurretState {
     int desiredBeta{};
     engine3d::Vec3 localPosition{};
     engine3d::Vec3 aimPosition{};
-    engine3d::Basis localOrientation = [] {
-        engine3d::Basis b{};
-        engine3d::setIdentity(b);
-        return b;
-    }();
+    // Only configureCockpits supplies a mount. An identity basis here would
+    // let cockpitless drones fire straight ahead when aimed fire fails.
+    engine3d::Basis localOrientation{};
     int recenterTime{};
     int replyGroup{};
     int replyCookie{};
