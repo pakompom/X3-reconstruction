@@ -60,16 +60,14 @@ inline bool gameInstalled(const std::filesystem::path& root, const GameProfile& 
 
 inline void selectGame(const std::filesystem::path& root, std::string_view requested = {}) {
     for (const auto& game : kGames) {
-        if (!requested.empty() && !system::equalIgnoreCase(requested, game.code()) &&
-            !system::equalIgnoreCase(requested, game.name)) {
-            continue;
-        }
-        if (gameInstalled(root, game)) {
+        // Catalogs identify installed editions for auto-detection. An explicit -game
+        // can also run from loose files with either catalog series unpacked.
+        const bool match = requested.empty() ? gameInstalled(root, game)
+                                             : system::equalIgnoreCase(requested, game.code()) ||
+                                                   system::equalIgnoreCase(requested, game.name);
+        if (match) {
             detail::selectedGame = &game;
             return;
-        }
-        if (!requested.empty()) {
-            throw std::invalid_argument(std::string(game.name) + " catalogs missing in " + root.string());
         }
     }
     if (requested.empty()) {
