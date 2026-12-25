@@ -351,10 +351,10 @@ SectorWorld::dispatchCourse(std::uint16_t commandId, std::span<const story::Valu
         s.courseTarget = destination;
         s.coursePosition = arguments.triple(2, 0);
         s.courseUpdateTime = now_;
-        // ORIGINAL_DEVIATION: Both builds read the coordinate array's address as a signed
-        // delay (Linux 0x0813173c, Windows SA_SysCall case 375). Use the remaining time
-        // that __CaptureObject passes after the coordinates.
-        timeout(arguments[3]);
+        // TC 0x00469694, AP 0x00468d84, FL 0x00473a22 use the coordinate array
+        // address as a delay. A normal approach can outlast the script's timeout.
+        // Leave the deadline to __CaptureObject when control returns to Story.
+        timeout(0);
         break;
     }
     s.replyGroup = story::NativeGroup::SE;
