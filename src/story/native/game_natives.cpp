@@ -156,7 +156,8 @@ NativeResult GameNatives::operator()(std::uint16_t group, std::uint16_t command,
 
 // TI_DispatchStoryCall and Timer_SysCall. Linux 0x0809db60, 0x0809dba0 | Windows 0x004ce480, 0x004ce4a0
 std::optional<NativeResult> GameNatives::dispatchTimer(std::uint16_t command, std::span<const Value> args) {
-    if (command >= shippedNativeGroups()[NativeGroup::TI].size()) {
+    const auto commands = shippedNativeGroups()[NativeGroup::TI];
+    if (command >= commands.size()) {
         return std::nullopt;
     }
     auto task = runtime_.currentTask();
@@ -169,7 +170,13 @@ std::optional<NativeResult> GameNatives::dispatchTimer(std::uint16_t command, st
     for (std::size_t i = 0; i < std::min<std::size_t>(count, timerOperands(op, args.size())); ++i) {
         auto word = inlinePayload(args[i]);
         if (!word) {
-            return std::nullopt;
+            // Retail reads a heap address as a delay or interrupt ID. Story's
+            // `this` is already an integer. Inventing an ID could wake another task.
+            runtime_.report_("Aborting task " + std::to_string(task->id) + ": " +
+                             std::string(commands[command]) + " expected an integer for argument " +
+                             std::to_string(i + 1));
+            runtime_.abort(task->id);
+            return nativeReturn();
         }
         words[i] = *word;
     }
