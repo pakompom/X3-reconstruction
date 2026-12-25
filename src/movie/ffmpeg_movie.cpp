@@ -1,4 +1,3 @@
-#include "audio/sound_flags.hpp"
 #include "native_movie.hpp"
 
 #ifndef _WIN32
@@ -350,8 +349,9 @@ class LinuxMovie final : public MovieStream {
     }
 
     bool fillQueue() {
-        if (!source_ || (options_.soundFlags && (options_.soundFlags() & (audio::DeviceFlag::NoEffects |
-                                                                          audio::DeviceFlag::NoMusic)))) {
+        // Windows keeps streaming until playback finishes. NoMusic gates legacy
+        // modules, and a missing audio device already prevents source creation.
+        if (!source_) {
             return false;
         }
         discardPlayed();

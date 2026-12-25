@@ -247,7 +247,6 @@ int CL_RunGameWithExceptionHandler(int argc, char** argv) {
             movie::NativeMovieOptions media;
             media.windowsSampleRate = settings.waveFormat.sampleRate;
             media.audio = audio->context();
-            media.soundFlags = [&] { return settings.soundFlags; };
             media.disableManualCodecControl = [&] {
                 return (settings.renderFlags2 & system::RenderFlag2::DisableManualCodecControl) != 0;
             };
