@@ -20,6 +20,9 @@ using FileContents = system::NativeVector<std::uint8_t, 0>;
 // Physical DAT positions can exceed a signed 32-bit offset on every target.
 bool seekPhysical(std::FILE* file, std::int64_t offset, int origin);
 
+// Keep the host spelling of existing Windows asset paths, including parent directories.
+std::filesystem::path resolveLoosePath(std::filesystem::path path);
+
 struct AssetLocation {
     std::string logicalPath;
     std::filesystem::path physicalFile;

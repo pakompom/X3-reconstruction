@@ -102,32 +102,39 @@ std::vector<std::string> looseCandidates(const fs::path& pattern) {
     return names;
 }
 
+#ifndef _WIN32
+// Keep separate listings for path components and extension searches. Resolving
+// "scripts" to "Scripts" must not evict the script list on every file lookup.
+struct DirectoryListing {
+    fs::path path;
+    fs::file_time_type modified{};
+    std::vector<std::string> names;
+
+    bool load(const fs::path& directory) {
+        std::error_code ec;
+        const auto stamp = fs::last_write_time(directory, ec);
+        if (ec) {
+            return false;
+        }
+        if (path != directory || modified != stamp) {
+            *this = {directory, stamp, looseCandidates(directory / "*.*")};
+        }
+        return true;
+    }
+};
+#endif
+
 // Avoid enumerating the same directory for each of hundreds of script stems.
 std::vector<std::string> preferredCandidates(const fs::path& directory, const std::string& stem) {
 #ifndef _WIN32
-    if (!stem.empty() && stem.find_first_of("*?") == stem.npos) {
-        std::error_code ec;
-        const auto modified = fs::last_write_time(directory, ec);
-        if (!ec) {
-            struct Listing {
-                fs::path path;
-                fs::file_time_type modified;
-                std::vector<std::string> names;
-            };
-
-            static thread_local Listing last;
-            // Windows finds the prefix without regard to case. Keep the spelling on disk
-            // so the same loose mod also opens on a case-sensitive filesystem.
-            if (last.path != directory || last.modified != modified) {
-                last = {directory, modified, looseCandidates(directory / "*.*")};
-            }
-            auto first = std::lower_bound(last.names.begin(), last.names.end(), stem, looseNameLess);
-            auto end = first;
-            while (end != last.names.end() && system::startsIgnoreCase(*end, stem)) {
-                ++end;
-            }
-            return {first, end};
+    static thread_local DirectoryListing last;
+    if (!stem.empty() && stem.find_first_of("*?") == stem.npos && last.load(directory)) {
+        auto first = std::lower_bound(last.names.begin(), last.names.end(), stem, looseNameLess);
+        auto end = first;
+        while (end != last.names.end() && system::startsIgnoreCase(*end, stem)) {
+            ++end;
         }
+        return {first, end};
     }
 #endif
     return looseCandidates(directory / (stem + "*.*"));
@@ -158,23 +165,44 @@ std::vector<std::string> splitExtensions(std::string_view list) {
     return extensions;
 }
 
-AssetLocation looseLocation(const fs::path& root, std::string_view path) {
-    return {std::string(path), root / hostPath(path), 0, std::nullopt};
-}
-
 } // namespace
+
+fs::path resolveLoosePath(fs::path path) {
+#ifndef _WIN32
+    // Windows opens loose assets without regard to case. Prefer an exact match
+    // when both spellings exist and preserve new filenames for Story writes.
+    std::error_code ec;
+    if (path.empty() || path == path.root_path() ||
+        fs::symlink_status(path, ec).type() != fs::file_type::not_found) {
+        return path;
+    }
+    auto parent = resolveLoosePath(path.parent_path());
+    auto leaf = path.filename().string();
+    static thread_local DirectoryListing last;
+    if (!leaf.empty() && last.load(parent.empty() ? "." : parent)) {
+        const auto& names = last.names;
+        auto [first, end] = std::equal_range(names.begin(), names.end(), leaf, looseNameLess);
+        if (first != end && std::find(first, end, leaf) == end) {
+            return parent / *first;
+        }
+    }
+    return parent / leaf;
+#else
+    return path;
+#endif
+}
 
 // S_ResolveUserConfigPath. Linux 0x081617a0 | Windows 0x004ebfd0
 fs::path AssetStore::resolvePath(std::string_view name, const fs::path* user) const {
     auto path = hostPath(name);
     // The user branch constructs "<user>/<argument>" even for a leading slash.
-    return user ? *user / path.relative_path() : root_ / path;
+    return resolveLoosePath(user ? *user / path.relative_path() : root_ / path);
 }
 
 // S_ChangeDirectory. Linux 0x08161b30 | Windows inlined in 0x004c89e0
 bool AssetStore::changeDirectory(std::string_view directory) const {
     std::error_code error;
-    auto target = fs::canonical(root_ / fs::path(directory), error);
+    auto target = fs::canonical(resolvePath(directory), error);
     if (error || !fs::is_directory(target, error)) {
         return false;
     }
@@ -200,17 +228,18 @@ std::int32_t AssetStore::fileSize(std::string_view name, const fs::path* user) c
 }
 
 std::vector<std::string> AssetStore::directoryEntries(std::string_view pattern) const {
-    return looseCandidates(root_ / hostPath(pattern));
+    const auto path = root_ / hostPath(pattern);
+    return looseCandidates(resolveLoosePath(path.parent_path()) / path.filename());
 }
 
 // Linux 0x080ca840 | Windows 0x0050a380 (catalogue mounting in X_InitGeneral)
-AssetStore::AssetStore(fs::path assetRoot) : root_(fs::absolute(std::move(assetRoot))) {
+AssetStore::AssetStore(fs::path assetRoot) : root_(resolveLoosePath(fs::absolute(std::move(assetRoot)))) {
     auto mount = [&](const fs::path& directory) {
         // ORIGINAL_BEHAVIOR: A gap ends this series even if higher numbered CATs exist.
         for (int number = 1;; ++number) {
             char filename[24];
             std::snprintf(filename, sizeof filename, "%02d.cat", number);
-            if (!loadCatalog(directory / filename)) {
+            if (!loadCatalog(resolveLoosePath(directory / filename))) {
                 break;
             }
         }
@@ -263,8 +292,8 @@ bool AssetStore::decodeCatalog(const fs::path& indexFile, std::span<char> index)
     if (dataName.size() < 4 || dataName[dataName.size() - 4] != '.') {
         throw std::runtime_error("Invalid catalogue filename: " + indexFile.string());
     }
-    dataName[dataName.size() - 3] = 'd';
-    catalog.dataFile = (indexFile.parent_path() / dataName).lexically_relative(root_);
+    dataName.replace(dataName.size() - 3, 3, "dat");
+    catalog.dataFile = resolveLoosePath(indexFile.parent_path() / dataName).lexically_relative(root_);
 
     for (char& c : index) {
         if (c == '\r' || c == '\n') {
@@ -388,7 +417,7 @@ std::optional<AssetLocation> AssetStore::locate(std::string_view path) const {
             return AssetLocation{std::string(path), root_ / cat->dataFile, entry.offset, entry.size};
         }
     }
-    auto file = looseLocation(root_, path);
+    AssetLocation file{std::string(path), resolvePath(path), 0, std::nullopt};
     std::error_code ec;
     if (fs::exists(file.physicalFile, ec)) {
         return file;
@@ -416,7 +445,7 @@ std::optional<AssetLocation> AssetStore::locatePreferred(std::string_view stem,
     };
 
     const auto host = hostPath(stem);
-    const auto folder = directory / host.parent_path();
+    const auto folder = resolveLoosePath(directory / host.parent_path());
     const auto consider = [&](Match& best, std::string_view candidate, const std::string& base,
                               const std::string& translated, const Catalog* cat, const Entry* entry,
                               std::string_view looseName = {}) {
@@ -426,12 +455,16 @@ std::optional<AssetLocation> AssetStore::locatePreferred(std::string_view stem,
         if (rank == extensions.size() || (best.localized && !useLanguage)) {
             return;
         }
-        if (useLanguage == best.localized && rank >= best.rank) {
+        if (useLanguage == best.localized && rank > best.rank) {
+            return;
+        }
+        std::string path = std::string(stem) + (useLanguage ? suffix : "") + "." + extensions[rank];
+        if (useLanguage == best.localized && rank == best.rank &&
+            (entry || looseName != hostPath(path).filename().string())) {
             return;
         }
         best.rank = rank;
         best.localized = useLanguage;
-        std::string path = std::string(stem) + (useLanguage ? suffix : "") + "." + extensions[rank];
         if (entry) {
             best.location = AssetLocation{std::move(path), root_ / cat->dataFile, entry->offset, entry->size};
         } else {

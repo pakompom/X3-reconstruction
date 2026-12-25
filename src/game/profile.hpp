@@ -1,6 +1,7 @@
 #pragma once
 
 #include "system/ascii.hpp"
+#include "vfs/asset_store.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -51,8 +52,8 @@ inline GameEdition gameEdition() {
 
 inline bool gameInstalled(const std::filesystem::path& root, const GameProfile& game) {
     auto hasBaseCatalog = [](const auto& directory) {
-        return std::filesystem::is_regular_file(directory / "01.cat") &&
-               std::filesystem::is_regular_file(directory / "01.dat");
+        return std::filesystem::is_regular_file(vfs::resolveLoosePath(directory / "01.cat")) &&
+               std::filesystem::is_regular_file(vfs::resolveLoosePath(directory / "01.dat"));
     };
     return hasBaseCatalog(root) && (game.edition == GameEdition::TC || hasBaseCatalog(root / game.prefix));
 }
