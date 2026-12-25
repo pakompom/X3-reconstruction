@@ -255,10 +255,17 @@ int calculateReward(SectorWorld& world, const Arguments& a) {
         double v = a[6];
         weight(v * v * 0.1 - v * 0.028 + 0.98);
     }
+    // Preserve the operation order before truncating to whole credits. TC
+    // 0x00469836 and AP 0x00468f1a apply 0.7 after combining the two ranks.
+    const bool fl = gameEdition() == GameEdition::FL;
     if (a[2] & 8) {
-        weight(std::pow(2.35, a[7]) * 0.7 * (std::pow(1.15, a[5]) * 0.5));
+        const double completion = std::pow(2.35, a[7]);
+        const double notoriety = std::pow(1.15, a[5]) * 0.5;
+        weight(fl ? completion * 0.7 * notoriety : completion * notoriety * 0.7);
     }
-    return truncateToWord((world.randomInteger(5001) + 7500.0) * total / (count * 10000.0));
+    // FL 0x00473c99 scales by a rounded reciprocal.
+    const double randomized = (world.randomInteger(5001) + 7500.0) * total;
+    return truncateToWord(fl ? randomized * (0.0001 / count) : randomized / (count * 10000.0));
 }
 }
 
