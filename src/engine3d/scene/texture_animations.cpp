@@ -44,9 +44,9 @@ void select(InstanceTexture& animation, const TextureAnimationDefinition& defini
     translate(animation.uv, frame.offset);
 }
 
-void loadFrameView(TextureAnimationDefinition& definition, std::span<const std::int16_t> words) {
+void loadTileFrameView(TextureAnimationDefinition& definition, std::span<const std::int16_t> words) {
     // ORIGINAL_DEVIATION: TC_UpdateActiveTextureID indexes the union as 16-byte frames even for
-    // packed 14-byte tiles and 4-byte single-step IDs. Keep just the reads within the allocation.
+    // packed 14-byte tiles. Keep just the reads within the allocation.
     for (std::size_t i = 1; i < words.size(); i += 8) {
         definition.savedFrameIds.push_back(words[i]);
     }
@@ -110,10 +110,11 @@ bool TextureAnimations::read(types::EgoReader& file, RenderDefinitions& renderin
                 packed.insert(packed.end(), {tile.texture, tile.x, tile.y, tile.textureX, tile.textureY,
                                              tile.width, tile.height});
             } else if (definition.kind == TextureAnimationKind::TaggedSingleStep) {
-                Word id = texture();
+                // ORIGINAL_DEVIATION: Restore the same texture TC_AnimSetIndex selects. Reading
+                // these IDs as 16-byte frames loses valid steps and can run past the table.
+                auto id = texture();
                 definition.steps.push_back(id);
-                packed.push_back(static_cast<std::int16_t>(id));
-                packed.push_back(id < 0 ? -1 : 0);
+                definition.savedFrameIds.push_back(static_cast<std::uint16_t>(id));
             } else {
                 auto& frame = definition.frames.emplace_back();
                 frame.flags = file.shortFlags(kFrameFlags);
@@ -127,7 +128,7 @@ bool TextureAnimations::read(types::EgoReader& file, RenderDefinitions& renderin
                 definition.savedFrameIds.push_back(static_cast<std::uint16_t>(frame.texture));
             }
         }
-        loadFrameView(definition, packed);
+        loadTileFrameView(definition, packed);
         Word declared = file.integer();
         if (definition.duration == -1) {
             definition.duration = declared;
