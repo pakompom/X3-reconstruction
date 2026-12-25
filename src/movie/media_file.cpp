@@ -47,16 +47,24 @@ std::optional<MediaFile> findMediaFile(const vfs::AssetStore& assets, int id,
         // chosen filename on the host filesystem. A packed-only file does not fall back.
         return MediaFile{assets.resolvePath(path), kind};
     };
-    std::string dat = std::string(number) + ".dat";
 #ifndef _WIN32
     (void)discRoot;
 #endif
+    std::string dat = std::string(number) + ".dat";
+    auto movie = "mov/" + dat;
     if (gameEdition() != GameEdition::TC) {
-        if (auto result = match(gamePath("mov/") + dat, MediaKind::Movie)) {
+        auto preferred = gamePath(movie);
+        // AP 0x004cf6bd selects one directory by ID. Keep the other as a fallback for
+        // installations that share voice archives with TC without linking them into addon.
+        const bool apMovie = (id >= 100 && id < 300) || id == 810 || (id >= 840 && id < 900);
+        if (gameEdition() == GameEdition::AP && !apMovie) {
+            preferred.swap(movie);
+        }
+        if (auto result = match(preferred, MediaKind::Movie)) {
             return result;
         }
     }
-    if (auto result = match("mov/" + dat, MediaKind::Movie)) {
+    if (auto result = match(movie, MediaKind::Movie)) {
         return result;
     }
     std::string song = std::string(number) + ".mp3";
