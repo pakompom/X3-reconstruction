@@ -698,6 +698,7 @@ public:
     }
 
     const Class* classOf(ClassId objectId) const;
+    std::optional<std::int32_t> readIntegerGetter(ClassId id, std::string_view name);
 
     const std::shared_ptr<StoryMemory>& memory() const {
         return heap_->memory;

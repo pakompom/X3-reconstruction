@@ -513,6 +513,21 @@ const Class* Runtime::classOf(ClassId id) const {
     return object ? object->type : nullptr;
 }
 
+// Read only unconditional "return member" getters. The cache also recognizes
+// guarded getters, which would require running the method to select the result.
+std::optional<std::int32_t> Runtime::readIntegerGetter(ClassId id, std::string_view name) {
+    const auto* object = findObject(id);
+    const auto* method = object ? program().findMethod(*object->type, name) : nullptr;
+    if (!method) {
+        return {};
+    }
+    const auto& hit = resolveCall(*object->type, method->name);
+    if (hit.getterTest != UINT32_MAX || std::size_t(hit.getterMember) >= object->variables.size()) {
+        return {};
+    }
+    return object->variables[hit.getterMember].getIf<Integer>();
+}
+
 // Object allocation in SB_ExecuteBytecode. Linux 0x080a59c0 | Windows 0x004bf2e0
 ClassId Runtime::cloneClass(ClassId requested) {
     auto* type = program().findClass(requested);

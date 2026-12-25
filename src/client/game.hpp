@@ -128,8 +128,6 @@ public:
     std::function<void()> openAudio;
     int systemTimer{};
     int mouseGrab{1};
-    int storyCursorX{};
-    int storyCursorY{};
     int max3DSounds{16};
     bool allowModifiedStats{};
 

@@ -380,19 +380,22 @@ bool Game::CL_PollPlayerInput() {
 void Game::updateRelativeMouse() {
 #ifndef X3_D3D9
     int grab = video.input.mouseGrabMode >= 0 ? video.input.mouseGrabMode : mouseGrab;
-    if (grab == 2) {
+    if (grab == 2 || !runtime()) {
         return;
     }
-    callInput(502, "GetSteeringMode");
-    const bool relative = story::nativeInteger(state.replyValue) != 0;
+    // Calling Story for SDL bookkeeping advances the saved task ID each frame.
+    // Preserve custom getters: the published crosshair flag omits classic steering.
+    auto cursor = [this](std::string_view name, int published) {
+        if (auto value = runtime_->readIntegerGetter(502, name)) {
+            return *value;
+        }
+        return callInput(502, name) && state.received ? story::nativeInteger(state.replyValue) : published;
+    };
+    const bool relative = cursor("GetSteeringMode", state.cursor.mode) != 0;
     if (!relative) {
-        callInput(502, "GetCursorX");
-        storyCursorX = story::nativeInteger(state.replyValue);
-        callInput(502, "GetCursorY");
-        storyCursorY = story::nativeInteger(state.replyValue);
+        video.input.storyCursorX = cursor("GetCursorX", state.cursor.x);
+        video.input.storyCursorY = cursor("GetCursorY", state.cursor.y);
     }
-    video.input.storyCursorX = storyCursorX;
-    video.input.storyCursorY = storyCursorY;
     if (relative != video.input.relative) {
         video.input.relative = relative;
         if (grab == 1) {
