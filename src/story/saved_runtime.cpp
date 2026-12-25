@@ -761,6 +761,12 @@ bool Runtime::restoreState(save::StoryState state, const RestoredCompletion& ext
                     auto& slot = slots.at(level.inheritedVariableCount + i);
                     slot = directory.unpack(record.variables[saved++], std::move(slot));
                 }
+                if (instance && saved == record.variables.size()) {
+                    // ORIGINAL_BEHAVIOR: SB_LoadGame stops at this class boundary. Fields added
+                    // in unvisited subclasses keep the zero tag (Undefined, which tests true).
+                    std::fill(slots.begin() + level.initialVariables.size(), slots.end(), Value{});
+                    return;
+                }
             }
             if (saved != record.variables.size()) {
                 throw StoryFormatError("extra saved object variables");
