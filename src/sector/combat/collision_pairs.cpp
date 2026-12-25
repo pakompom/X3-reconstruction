@@ -203,8 +203,9 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         }
     }
     const bool restricted = space.spaceFlags & SectorObject::RestrictCollisionParticipants;
-    auto eligible = [&](const SectorObject* object) {
-        return object && object->parent == &space && object->instance && !(object->flags & 0x08200404) &&
+    auto eligible = [&](const SectorObject* object, bool allowSpentBullet = false) {
+        const unsigned excluded = 0x00200404 | (allowSpentBullet ? 0u : SectorObject::PendingRemoval);
+        return object && object->parent == &space && object->instance && !(object->flags & excluded) &&
                !(object->flags2 & 0x20000) &&
                (!restricted || (object->flags2 & SectorObject::RestrictedSectorCollisions));
     };
@@ -249,22 +250,22 @@ void SectorWorld::checkCollisions(SectorObject& space) {
     auto bulletPair = [&](SectorObject& bullet, SectorObject& target, SectorObject& first,
                           SectorObject& second) {
         if (bullet.bulletSource == &target) {
-            return;
+            return false;
         }
         bool missile = target.isFlyingMissile();
         if (missile &&
             ((target.flags2 & SectorObject::CountedShot) ? sub(now_, target.missileLaunchTime) <= 2000
                                                          : target.missileLauncher == bullet.bulletSource)) {
-            return;
+            return false;
         }
         int radius = add(bullet.radius, target.radius);
         if (outsideBox(target.instance->position, bullet.instance->position, radius)) {
-            return;
+            return false;
         }
         // Windows TC 0x0045e815, AP 0x0045ddd5, FL 0x00467b52.
         auto delta = target.instance->position - bullet.instance->position;
         if (sectorDistanceSquared(delta) > double(radius) * radius) {
-            return;
+            return false;
         }
         auto& b = std::get<types::Bullet>(data.objects.find(MainType::Bullet, bullet.subtype)->data);
         auto& instance = *bullet.instance;
@@ -279,7 +280,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                                                              missile ? target.radius : 0);
         if (!hit) {
             instance.worldRotation = old;
-            return;
+            return false;
         }
         if (!(b.flags & Bullet::Continuous)) {
             instance.rotation = bullet.flight.orientation = bullet.bullet.localOrientation;
@@ -287,6 +288,7 @@ void SectorWorld::checkCollisions(SectorObject& space) {
         bullet.collisionCenter = instance.collisionCenter;
         computeLocalImpactPosition(bullet, target);
         respond(first, second);
+        return true;
     };
     bool stopScan = false;
     const int spaceId = space.id;
@@ -344,19 +346,10 @@ void SectorWorld::checkCollisions(SectorObject& space) {
             }
         }
     };
+    auto attached = [](const SectorObject& a, const SectorObject& b) {
+        return (a.flags2 & SectorObject::AttachedUntilLaunch) && a.creationParent == &b;
+    };
     auto process = [&](SectorObject& a, SectorObject& b) {
-        if (((a.flags2 & SectorObject::AttachedUntilLaunch) && a.creationParent == &b) ||
-            ((b.flags2 & SectorObject::AttachedUntilLaunch) && b.creationParent == &a)) {
-            return;
-        }
-        if (a.type == MainType::Bullet) {
-            bulletPair(a, b, a, b);
-            return;
-        }
-        if (b.type == MainType::Bullet) {
-            bulletPair(b, a, a, b);
-            return;
-        }
         if (a.type == MainType::Planet) {
             planetPair(a, b);
             return;
@@ -486,17 +479,33 @@ void SectorWorld::checkCollisions(SectorObject& space) {
                         }
                     }
                     auto* second = secondGroup[j];
-                    if (!eligible(second)) {
+                    if (!eligible(second) || attached(first, *second) || attached(*second, first)) {
                         ++j;
                         continue;
                     }
                     const int secondId = second->id;
-                    process(first, *second);
+                    const bool shot = first.type == MainType::Bullet;
+                    if (shot) {
+                        if (!bulletPair(first, *second, first, *second)) {
+                            ++j;
+                            continue;
+                        }
+                    } else if (second->type == MainType::Bullet) {
+                        bulletPair(*second, first, first, *second);
+                    } else {
+                        process(first, *second);
+                    }
                     if (stopScan) {
                         return false;
                     }
-                    if (i >= firstGroup.size() || firstGroup[i]->id != firstId || !eligible(firstGroup[i])) {
+                    if (i >= firstGroup.size() || firstGroup[i] != &first || first.id != firstId ||
+                        !eligible(&first, shot)) {
                         return true;
+                    }
+                    // TC 0x0045e9b2, AP 0x0045df72, FL 0x00467d45. A spent shot
+                    // stays linked and can hit once in each remaining target type.
+                    if (shot && (first.flags & SectorObject::PendingRemoval)) {
+                        break;
                     }
                     if (j < secondGroup.size() && secondGroup[j]->id == secondId) {
                         ++j;
