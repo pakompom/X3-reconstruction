@@ -214,7 +214,9 @@ std::optional<sector::CockpitFiringView> Cockpits::Impl::firingView() {
             return Targeting::withinAimTolerance(*cockpit, x, y, v.cx, v.cy);
         };
     }
-    view.objectUnderCursor = [this, cockpit, x, y] { return hitTarget(*cockpit, x, y); };
+    // IC_GetCursorAim still checks physical targets when the HUD has no icon.
+    // Fire uses its narrow cone, unlike the more forgiving selection command.
+    view.objectUnderCursor = [this, cockpit, x, y] { return cursorAim(*cockpit, x, y, false); };
     if (auto* cam = game.data.graph.find(cockpit->sectorCamera.id)) {
         engine3d::ProjectionViewport viewport{display.width(), display.height(), display.scaleX,
                                               display.scaleY};
