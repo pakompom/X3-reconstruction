@@ -276,12 +276,10 @@ Euler toEuler(const Basis& m) {
     const Vec3 right = m.axis(0);
     const Vec3 up = m.axis(1);
     const Vec3 forward = m.axis(2);
-    if (forward.y == kFixedOne || forward.y == -kFixedOne) {
+    // Rounding each product of two valid rotations can put the pitch sine
+    // just past a pole. Use the pole convention before indexing either table.
+    if (forward.y >= kFixedOne || forward.y <= -kFixedOne) {
         return {atan2Angle(right.x, right.z), forward.y > 0 ? 16384 : -16384, 0};
-    }
-    // The original indexed two lookup tables directly. Reject a corrupt non-unit basis safely.
-    if (forward.y > kFixedOne || forward.y < -kFixedOne) {
-        throw std::domain_error("rotation basis outside unit range");
     }
     auto absoluteSine = std::abs(forward.y);
     Word beta = tables().arcsine[absoluteSine];
