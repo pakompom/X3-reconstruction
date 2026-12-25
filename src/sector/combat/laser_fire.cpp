@@ -392,7 +392,18 @@ int SectorWeapons::fireLasers(SectorObject& ship, SectorObject* target, int turr
         if (gun == guns.end()) {
             continue;
         }
-        auto muzzle = gunMuzzle(ship, turret, int(gun - guns.begin()), *gun, sub(slot, gun->index));
+        const auto gunIndex = std::size_t(gun - guns.begin());
+        // TC 0x004386f6, AP 0x004379c6, FL 0x004415a1. Each turret has a header and
+        // twelve gun records, each covering one or more slots or acting as a spacer.
+        // Only skip records overwritten by the next turret. The last turret keeps its extras.
+        constexpr std::size_t recordsPerTurret = 12;
+        if (gunIndex >= recordsPerTurret) {
+            const auto* next = turretDefinition(database, ship, turret + 1);
+            if (next && gunIndex - recordsPerTurret <= next->guns.size()) {
+                continue;
+            }
+        }
+        auto muzzle = gunMuzzle(ship, turret, int(gunIndex), *gun, sub(slot, gun->index));
         if (!muzzle) {
             continue;
         }
