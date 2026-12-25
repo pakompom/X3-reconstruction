@@ -205,8 +205,9 @@ std::optional<sector::CockpitFiringView> Cockpits::Impl::firingView() {
     for (int r = 0; r < 3; ++r) {
         std::copy_n(cockpit->viewRotationMatrix[r].begin(), 3, view.viewRotation.rows[r].begin());
     }
-    int x = display.input.x;
-    int y = display.input.y;
+    // Relative mouse input moves the Story cursor without updating the device position.
+    const int x = game.state.cursor.x;
+    const int y = game.state.cursor.y;
     if (auto* cam = game.data.graph.find(cockpit->camera.id)) {
         Viewport v(*cam, display);
         view.cursorWithinTolerance = [cockpit, x, y, v] {
