@@ -215,9 +215,13 @@ void SDLInput::S_WaitForSDLEvent() {
     }
     SDL_Event event;
     while (SDL_WaitEvent(&event)) {
-        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        if (event.type == SDL_EVENT_QUIT) {
             input_.quit = true;
             return;
+        }
+        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            display_.requestClose();
+            break;
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
             break;
@@ -242,8 +246,16 @@ void SDLInput::poll() {
     bool lostFocus = false;
     for (int i = 0; i < count; ++i) {
         const auto type = events[i].type;
-        if (type == SDL_EVENT_QUIT || type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        if (type == SDL_EVENT_QUIT) {
             input_.quit = true;
+            return;
+        }
+        if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+#ifdef __ANDROID__
+            input_.quit = true;
+#else
+            display_.requestClose();
+#endif
             return;
         }
         if (type == SDL_EVENT_WINDOW_FOCUS_GAINED || type == SDL_EVENT_WINDOW_FOCUS_LOST) {

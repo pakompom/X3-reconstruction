@@ -235,11 +235,7 @@ public:
         while (!input.quit) {
             if (closeRequested_) {
                 closeRequested_ = false;
-                if (notifyLeave) {
-                    notifyLeave();
-                } else {
-                    input.quit = true;
-                }
+                requestClose();
                 continue;
             }
             if (active_ || (input.flags & InputFlag::RunInBackground)) {

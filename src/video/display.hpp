@@ -173,6 +173,14 @@ public:
     virtual void drawTouchControls(std::vector<touch::Vertex>&) {}
 #endif
     virtual void poll() = 0;
+    void requestClose() {
+        if (notifyLeave) {
+            notifyLeave();
+        } else {
+            input.quit = true;
+        }
+    }
+
     virtual void fill(Rect, std::uint32_t rgb) = 0;
     virtual void stretch(const Bitmap&, Rect source, Rect destination, bool blend) = 0;
 
