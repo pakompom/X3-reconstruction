@@ -51,6 +51,21 @@ private:
 NativeResult optionalText(const std::optional<std::string>& text) {
     return {Return, text ? Value(*text) : Value(0)};
 }
+
+// The start menus use STA_IsEnabled as a proxy for Dead Is Dead support.
+// Until the DID transitions work, hide those entries without disabling
+// Steam for achievements or unrelated Story calls.
+bool checkingDeadIsDeadStart(const story::Runtime& vm) {
+    auto task = vm.currentTask();
+    auto* type = task ? vm.classOf(task->object) : nullptr;
+    if (!type) {
+        return false;
+    }
+    const auto& program = vm.program();
+    auto [owner, method] = program.objectLocationAt(*type, task->pc);
+    return method && ((owner == 314 && program.stringAt(method->name) == "GetAllGamestarts") ||
+                      (owner == 320 && program.stringAt(method->name) == "CheckAvailability"));
+}
 }
 
 // Linux 0x0805f4c0 | Windows 0x004b4040
@@ -342,6 +357,9 @@ NativeResult Game::X2_SysCall(std::uint16_t command, std::span<const Value> valu
     case story::STA_GetStat:
     case story::STA_GetAvgRateStat:
     case story::STA_IsDLCInstalled:
+        if (command == story::STA_IsEnabled && checkingDeadIsDeadStart(*runtime_)) {
+            return nativeReturn();
+        }
         if (services.steam) {
             return {Return, services.steam(command, values)};
         }
