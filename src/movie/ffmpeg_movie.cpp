@@ -424,7 +424,8 @@ public:
         if (flags_ & MovieFlag::AudioOnly) {
             flags_ |= MovieFlag::BufferedAudio;
             if (flags_ & MovieFlag::NoAudio) {
-                return true;
+                // No stream could ever signal completion.
+                return false;
             }
             // ORIGINAL_DEVIATION: [port] Linux requires Vorbis for audio-only streams
             // even under .mp3 names. The FFmpeg fallback accepts Windows depot audio.
@@ -439,9 +440,7 @@ public:
         if (!video_.open(path, AVMEDIA_TYPE_VIDEO)) {
             return false;
         }
-        // ORIGINAL_BUG: A video with an audio track opens the second demuxer even when
-        // the movie was explicitly loaded with noAudio.
-        if (options_.audio && video_.first(AVMEDIA_TYPE_AUDIO) >= 0 &&
+        if (!(flags_ & MovieFlag::NoAudio) && options_.audio && video_.first(AVMEDIA_TYPE_AUDIO) >= 0 &&
             (!audio_.open(path, AVMEDIA_TYPE_AUDIO) ||
              !makeSource(audio_.codec->ch_layout.nb_channels, audio_.codec->sample_rate))) {
             return false;
@@ -526,8 +525,6 @@ public:
             frames_ = 0;
             videoPlaying_ = true;
             started_ = Clock::now();
-        } else if (flags_ & MovieFlag::NoAudio) {
-            return true;
         }
         if (!source_) {
             return true;
@@ -571,8 +568,7 @@ public:
         }
         waitPreload();
         if (flags_ & MovieFlag::AudioOnly) {
-            return ((flags_ & MovieFlag::NoAudio) || fillQueue()) ? UpdateResult::Running
-                                                                  : UpdateResult::Finished;
+            return fillQueue() ? UpdateResult::Running : UpdateResult::Finished;
         }
         if (!target || target->pixels.empty() || !videoPlaying_ || (endMs_ > 0 && endMs_ < pollTime())) {
             return UpdateResult::Finished;
