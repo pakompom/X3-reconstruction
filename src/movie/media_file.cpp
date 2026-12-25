@@ -39,23 +39,20 @@ std::optional<MediaFile> findMediaFile(const vfs::AssetStore& assets, int id,
                                        const std::filesystem::path& discRoot) {
     char number[24];
     std::snprintf(number, sizeof(number), "%05d", id);
-    auto match = [&](std::string path, MediaKind kind, int minimumBytes = 1) -> std::optional<MediaFile> {
-        if (assets.fileSize(path) < minimumBytes) {
+    auto match = [&](std::string_view path, MediaKind kind) -> std::optional<MediaFile> {
+        if (assets.fileSize(path) <= 0) {
             return {};
         }
         // ORIGINAL_BEHAVIOR: X_fsize accepts a catalogue entry, but the codec then opens the
         // chosen filename on the host filesystem. A packed-only file does not fall back.
-        return MediaFile{assets.rootPath() / path, kind};
+        return MediaFile{assets.resolvePath(path), kind};
     };
     std::string dat = std::string(number) + ".dat";
-#ifdef _WIN32
-    constexpr int kMinAddonMovieBytes = 1;
-#else
-    constexpr int kMinAddonMovieBytes = 8;
+#ifndef _WIN32
     (void)discRoot;
 #endif
     if (gameEdition() != GameEdition::TC) {
-        if (auto result = match(gamePath("mov/") + dat, MediaKind::Movie, kMinAddonMovieBytes)) {
+        if (auto result = match(gamePath("mov/") + dat, MediaKind::Movie)) {
             return result;
         }
     }
