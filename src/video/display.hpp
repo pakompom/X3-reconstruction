@@ -199,7 +199,7 @@ public:
     virtual std::string keyName(int gameKey) const = 0;
 
     virtual bool xboxPadConnected() const {
-        return (input.flags & system::InputFlag::UseAsGamepad) != 0;
+        return false;
     }
 
     virtual void setJoystickDeadzone(int) {}

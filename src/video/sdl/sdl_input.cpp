@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <numeric>
 
 namespace x3::video {
 
@@ -51,6 +52,13 @@ void SDLInput::close() {
         SDL_CloseJoystick(joystick_);
         joystick_ = nullptr;
     }
+}
+
+// Win_IsXInputControllerConnected (TC 0x004d41f0, AP 0x004d4910, FL in 0x0047b680).
+// UseAsGamepad survives disconnection. Story uses this query to install default bindings.
+bool SDLInput::xboxPadConnected() const {
+    constexpr auto required = InputFlag::UseAsGamepad | InputFlag::PrimaryStick;
+    return (input_.flags & required) == required && joystick_ && SDL_JoystickConnected(joystick_);
 }
 
 // S_InitIO2. Linux 0x0819c4e0 | Windows 0x004eef40
@@ -298,8 +306,19 @@ void SDLInput::pollKeyboard() {
     input_.shift = mods & SDL_KMOD_SHIFT;
     input_.control = mods & SDL_KMOD_CTRL;
     input_.alt = mods & SDL_KMOD_ALT;
-    // ORIGINAL_BEHAVIOR: Held scancodes and their last text are enqueued every poll, in order, except the two shifts.
-    for (unsigned scan = 0; scan < input_.keyDown.size(); ++scan) {
+    // Win_PollDirectInput (TC 0x004d5370, AP 0x004d5a90, FL 0x004ef2d0).
+    // Story takes the last queued key. In SDL order W and left Ctrl would
+    // both hide L and M, preventing missile use while strafing or firing.
+    static const auto scanOrder = [] {
+        std::array<unsigned short, SDL_SCANCODE_COUNT> scans;
+        std::iota(scans.begin(), scans.end(), 0);
+        auto rank = [](unsigned scan) {
+            return Win_MapGameKeyToDirectInputScanCode(S_SDLScancodeToGameKey(scan));
+        };
+        std::ranges::stable_sort(scans, {}, rank);
+        return scans;
+    }();
+    for (unsigned scan : scanOrder) {
         if (input_.keyDown[scan] & 0x80) {
             int key = S_SDLScancodeToGameKey(scan);
             input_.keyPressed[key] = 1;

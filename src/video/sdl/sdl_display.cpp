@@ -141,6 +141,10 @@ public:
         io_.grab(enabled);
     }
 
+    bool xboxPadConnected() const override {
+        return io_.xboxPadConnected();
+    }
+
     std::string keyName(int key) const override {
         auto scan = static_cast<SDL_Scancode>(S_GetSDLScancodeForGameKey(key & 0xfff));
         return SDL_GetKeyName(SDL_GetKeyFromScancode(scan, SDL_KMOD_NONE, false));

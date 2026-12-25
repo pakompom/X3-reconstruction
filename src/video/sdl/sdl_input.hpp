@@ -18,6 +18,7 @@ public:
     ~SDLInput();
     void initialize(SDL_Window*, const system::SystemState&);
     void close();
+    bool xboxPadConnected() const;
     void poll();
     void grab(bool enabled);
 #ifdef __ANDROID__
