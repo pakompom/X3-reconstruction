@@ -115,7 +115,7 @@ class LinuxMovie final : public MovieStream {
     ALuint source_{};
     ALenum audioFormat_{};
     int sampleRate_{};
-    std::int64_t audioSample_{}; // First unqueued sample in the FFmpeg audio-only fallback.
+    std::int64_t audioSample_{}; // Seek target, then first unqueued sample for audio-only playback.
     bool trimToAudioStart_{};
     int startMs_{};
     int endMs_{-1};
@@ -363,14 +363,18 @@ class LinuxMovie final : public MovieStream {
         return !timestamps_.empty();
     }
 
+    void startVideo() {
+        frames_ = 0;
+        videoPlaying_ = true;
+        started_ = Clock::now();
+    }
+
     // Linux 0x081839d0 | Windows 0x004ffaf0 (DirectDraw media-stream sample).
     void runVideo(VideoSurface& target) {
         double elapsed = std::chrono::duration<double>(Clock::now() - started_).count();
         videoMs_ = engine3d::add(startMs_, engine3d::truncateToWord(elapsed * 1000));
         if (endMs_ > 0 && videoMs_ >= endMs_) {
-            if (source_) {
-                alSourceStop(source_);
-            }
+            stop();
             return;
         }
         if (source_) {
@@ -382,7 +386,7 @@ class LinuxMovie final : public MovieStream {
         bool decoded = false;
         while (skipToSeek_ || elapsed > frames_ * frameSeconds_) {
             if (!v.next()) {
-                videoPlaying_ = false;
+                stop();
                 break;
             }
             decoded = true;
@@ -476,13 +480,12 @@ public:
     }
 
     // Linux 0x08183380, 0x081834a0 | Windows 0x004feb60 (end-time setter inlined).
-    bool seek(int time, bool) override {
+    bool seek(int time, bool alreadyPlaying) override {
         startMs_ = time;
         endMs_ = -1;
-        if (flags_ & MovieFlag::AudioOnly) {
-            if (!source_) {
-                return true;
-            }
+        // Unlike DirectShow's single graph, video and embedded audio have
+        // independent demuxers. Reposition both when replacing or looping a range.
+        if (source_) {
             drainSource();
             lastAudioMs_ = std::max(time, 0);
             if (ownsVorbis_) {
@@ -504,13 +507,18 @@ public:
             avcodec_flush_buffers(audio_.codec);
             swr_free(&converter_);
             trimToAudioStart_ = lastAudioMs_ != 0;
-        } else {
+        }
+        if (!(flags_ & MovieFlag::AudioOnly)) {
             waitPreload();
             av_seek_frame(video_.input, -1, std::int64_t(time) * 1000,
                           AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY);
-            // ORIGINAL_BUG: Seeking video leaves the independent audio decoder and buffer queue at their current positions.
+            avcodec_flush_buffers(video_.codec);
             videoMs_ = time;
             skipToSeek_ = true;
+            // MovieSystem loops with seek alone.
+            if (alreadyPlaying) {
+                startVideo();
+            }
         }
         return true;
     }
@@ -522,22 +530,20 @@ public:
     // Linux 0x08184820 | Windows 0x004ffe20
     bool start() override {
         if (!(flags_ & MovieFlag::AudioOnly)) {
-            frames_ = 0;
-            videoPlaying_ = true;
-            started_ = Clock::now();
+            startVideo();
         }
         if (!source_) {
             return true;
         }
         discardPlayed();
-        return queueOne();
+        // A shorter audio track must not end the video.
+        return queueOne() || videoPlaying_;
     }
 
     // Linux 0x081846c0 | Windows inlined in MOV_SetPaused at 0x004b4750
     void stop() override {
         videoPlaying_ = false;
-        // ORIGINAL_BEHAVIOR: The independent video demux audio keeps its queue on stop.
-        if ((flags_ & MovieFlag::AudioOnly) && source_) {
+        if (source_) {
             drainSource();
         }
     }
@@ -564,13 +570,17 @@ public:
     // Linux 0x081845e0 | Windows 0x004ffaf0
     UpdateResult update(VideoSurface* target, int) override {
         if (options_.videoInitialized && !options_.videoInitialized()) {
+            stop();
             return UpdateResult::Finished;
         }
         waitPreload();
         if (flags_ & MovieFlag::AudioOnly) {
             return fillQueue() ? UpdateResult::Running : UpdateResult::Finished;
         }
-        if (!target || target->pixels.empty() || !videoPlaying_ || (endMs_ > 0 && endMs_ < pollTime())) {
+        if (!target || target->pixels.empty()) {
+            stop();
+        }
+        if (!videoPlaying_) {
             return UpdateResult::Finished;
         }
         runVideo(*target);
