@@ -78,15 +78,27 @@ struct SystemState : audio::MixerVolumes {
     unsigned videoMode{};
     std::vector<std::string> modNames;
 
-    std::array<std::int8_t, 8> axisMap{0, 1, 2, 3, 5, 4, 6, 7};
-    std::array<float, 8> axisScale{1, 1, 1, 1, 1, 1, 1, 1};
-    std::array<std::int8_t, 30> buttonMap = [] {
+    // Both stock raw layouts can appear in saved SDL profiles. Recognize them
+    // separately from custom mappings when a device has a native gamepad layout.
+    static constexpr std::array<std::int8_t, 8> kDefaultAxisMap{0, 1, 2, 3, 5, 4, 6, 7};
+    static constexpr std::array<std::int8_t, 8> kGamepadAxisMap{0, 1, 3, 4, -1, -1, 2, 5};
+    static constexpr auto kDefaultButtonMap = [] {
         std::array<std::int8_t, 30> b{};
         for (int i = 0; i < 30; ++i) {
             b[i] = std::int8_t(i);
         }
         return b;
     }();
+    static constexpr auto kGamepadButtonMap = [] {
+        std::array<std::int8_t, 30> b{13, 14, 11, 12, 7, 6, 9, 10, 4, 5, 8, 15, 0, 1, 2, 3};
+        for (int i = 16; i < 30; ++i) {
+            b[i] = std::int8_t(i);
+        }
+        return b;
+    }();
+    std::array<std::int8_t, 8> axisMap = kDefaultAxisMap;
+    std::array<float, 8> axisScale{1, 1, 1, 1, 1, 1, 1, 1};
+    std::array<std::int8_t, 30> buttonMap = kDefaultButtonMap;
 
     std::string captureDirectory{"screenshots"};
     std::string defaultProfile{"default"};

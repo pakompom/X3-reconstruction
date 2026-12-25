@@ -10,6 +10,21 @@ namespace x3::video {
 namespace InputFlag = system::InputFlag;
 
 namespace {
+// The game reserves slots 4 and 5 for a dedicated rudder and throttle.
+constexpr SDL_GamepadAxis kAxes[]{SDL_GAMEPAD_AXIS_LEFTX,        SDL_GAMEPAD_AXIS_LEFTY,
+                                  SDL_GAMEPAD_AXIS_RIGHTX,       SDL_GAMEPAD_AXIS_RIGHTY,
+                                  SDL_GAMEPAD_AXIS_INVALID,      SDL_GAMEPAD_AXIS_INVALID,
+                                  SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER};
+
+// XINPUT_GAMEPAD.wButtons bit order. DirectInput hat events would duplicate the D-pad.
+constexpr SDL_GamepadButton kButtons[]{
+    SDL_GAMEPAD_BUTTON_DPAD_UP,        SDL_GAMEPAD_BUTTON_DPAD_DOWN,   SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+    SDL_GAMEPAD_BUTTON_DPAD_RIGHT,     SDL_GAMEPAD_BUTTON_START,       SDL_GAMEPAD_BUTTON_BACK,
+    SDL_GAMEPAD_BUTTON_LEFT_STICK,     SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+    SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_INVALID,     SDL_GAMEPAD_BUTTON_INVALID,
+    SDL_GAMEPAD_BUTTON_SOUTH,          SDL_GAMEPAD_BUTTON_EAST,        SDL_GAMEPAD_BUTTON_WEST,
+    SDL_GAMEPAD_BUTTON_NORTH};
+
 // Linux 0x0819bed0, 0x0819bf90, 0x0819c000. Windows configures its axes through DirectInput.
 int S_ScaleJoystickAxisWithDeadzone(int raw, float scale, int percent) {
     int edge = int(std::int64_t(percent) * 32768 / 100);
@@ -48,77 +63,123 @@ void SDLInput::close() {
         window_ = nullptr;
     }
 #endif
-    if (joystick_) {
-        SDL_CloseJoystick(joystick_);
-        joystick_ = nullptr;
-    }
+    closeJoystick();
 }
 
 // Win_IsXInputControllerConnected (TC 0x004d41f0, AP 0x004d4910, FL in 0x0047b680).
-// UseAsGamepad survives disconnection. Story uses this query to install default bindings.
+// A recognized pad works even on a fresh Windows profile with UseAsGamepad clear.
 bool SDLInput::xboxPadConnected() const {
-    constexpr auto required = InputFlag::UseAsGamepad | InputFlag::PrimaryStick;
-    return (input_.flags & required) == required && joystick_ && SDL_JoystickConnected(joystick_);
+    return (gamepad_ || (input_.flags & InputFlag::UseAsGamepad)) &&
+           (input_.flags & InputFlag::PrimaryStick) && joystick_ && SDL_JoystickConnected(joystick_);
 }
 
-// S_InitIO2. Linux 0x0819c4e0 | Windows 0x004eef40
+void SDLInput::closeJoystick() {
+    // SDL_GetGamepadJoystick returns a borrowed handle.
+    if (gamepad_) {
+        SDL_CloseGamepad(gamepad_);
+        gamepad_ = nullptr;
+    } else if (joystick_) {
+        SDL_CloseJoystick(joystick_);
+    }
+    joystick_ = nullptr;
+    input_.joystickAxes.fill(0);
+    input_.joystickButtons = 0;
+    input_.hat = -1;
+    input_.flags &=
+        ~(InputFlag::AnalogPrimaryStick | InputFlag::AnalogSecondaryStick | InputFlag::ActiveRudder |
+          InputFlag::ActiveThrottle | InputFlag::ActivePov | InputFlag::UseThrottleSlider);
+    input_.joystickAxisFlags = 0;
+#ifdef __ANDROID__
+    // Touch controls also supply both sticks, even with no physical device.
+    input_.flags |= InputFlag::AnalogPrimaryStick | InputFlag::AnalogSecondaryStick;
+    input_.joystickAxisFlags = 0x14;
+#endif
+}
+
+// S_InitIO2. Linux 0x0819c4e0 | Windows 0x004eef40, 0x004ee070
+void SDLInput::openJoystick() {
+    const auto& settings = *settings_;
+    int count{};
+    auto* devices = SDL_GetJoysticks(&count);
+    if (count > 0) {
+        auto id = devices[settings.joystickIndex < count ? settings.joystickIndex : 0];
+        const bool rawProfile = !(input_.flags & InputFlag::UseAsGamepad) &&
+                                (settings.axisMap != system::SystemState::kDefaultAxisMap ||
+                                 settings.buttonMap != system::SystemState::kDefaultButtonMap);
+        if (!rawProfile && SDL_IsGamepad(id)) {
+            gamepad_ = SDL_OpenGamepad(id);
+        }
+        joystick_ = gamepad_ ? SDL_GetGamepadJoystick(gamepad_) : SDL_OpenJoystick(id);
+    }
+    SDL_free(devices);
+    if (!joystick_) {
+        return;
+    }
+    // Raw SDL indices vary across drivers, even for the same Xbox controller.
+    // Keep an explicit axis or button remap independent of the other half.
+    mappedAxes_ = gamepad_ && (settings.axisMap == system::SystemState::kDefaultAxisMap ||
+                               settings.axisMap == system::SystemState::kGamepadAxisMap);
+    mappedButtons_ = gamepad_ && (settings.buttonMap == system::SystemState::kDefaultButtonMap ||
+                                  settings.buttonMap == system::SystemState::kGamepadButtonMap);
+    int axisCount = SDL_GetNumJoystickAxes(joystick_);
+    for (unsigned i = 0; i < axes_.size(); ++i) {
+        if (mappedAxes_) {
+            auto axis = kAxes[i];
+            axes_[i] = axis != SDL_GAMEPAD_AXIS_INVALID && SDL_GamepadHasAxis(gamepad_, axis) ? axis : -1;
+        } else {
+            int axis = settings.axisMap[i];
+            axes_[i] = axis >= 0 && axis < axisCount ? axis : -1;
+        }
+    }
+    buttonCount_ = SDL_GetNumJoystickButtons(joystick_);
+    auto& input = input_;
+    if (!mappedButtons_ && (input.flags & InputFlag::UsePovHat) && SDL_GetNumJoystickHats(joystick_)) {
+        input.flags |= InputFlag::ActivePov;
+    }
+    const auto present = [&](unsigned i) { return axes_[i] >= 0; };
+    if (present(0) || present(1)) {
+        input.flags |= InputFlag::AnalogPrimaryStick;
+    }
+    if (present(2) || present(3)) {
+        input.flags |= InputFlag::AnalogSecondaryStick;
+    }
+    if (present(2)) {
+        input.joystickAxisFlags |= 0xc;
+    }
+    if (present(3)) {
+        input.joystickAxisFlags |= 0x30;
+    }
+    if ((input.flags & InputFlag::UseRudder) && present(4)) {
+        input.flags |= InputFlag::ActiveRudder;
+    }
+    if ((input.flags & InputFlag::UseThrottle) && present(5)) {
+        input.flags |= InputFlag::ActiveThrottle;
+    }
+    if (present(6)) {
+        input.joystickAxisFlags |= 0xc0;
+    }
+    if (present(7)) {
+        input.joystickAxisFlags |= 0x300;
+    }
+    if ((gamepad_ || (input.flags & InputFlag::UseAsGamepad)) && (present(6) || present(7))) {
+        input.flags |= InputFlag::ThrottleActive;
+    }
+}
+
 void SDLInput::initialize(SDL_Window* window, const system::SystemState& settings) {
     window_ = window;
     settings_ = &settings;
     auto& input = input_;
-    input.flags &= ~InputFlag::PrimaryStick;
+    closeJoystick();
+    SDL_SetGamepadEventsEnabled(false);
+    SDL_SetJoystickEventsEnabled(false);
     if (settings.joystickIndex >= 0) {
-        SDL_SetJoystickEventsEnabled(false);
-        int count{};
-        auto* devices = SDL_GetJoysticks(&count);
-        if (count > 0) {
-            joystick_ =
-                SDL_OpenJoystick(devices[settings.joystickIndex < count ? settings.joystickIndex : 0]);
-        }
-        SDL_free(devices);
-        if (joystick_) {
-            axisCount_ = SDL_GetNumJoystickAxes(joystick_);
-            buttonCount_ = SDL_GetNumJoystickButtons(joystick_);
-            input.flags &= 0xf7e07fffu;
-            if ((input.flags & InputFlag::UsePovHat) && SDL_GetNumJoystickHats(joystick_)) {
-                input.flags |= InputFlag::ActivePov;
-            }
-            const auto present = [&](unsigned i) {
-                return settings.axisMap[i] >= 0 && settings.axisMap[i] < axisCount_;
-            };
-            if (present(0) || present(1)) {
-                input.flags |= InputFlag::AnalogPrimaryStick;
-            }
-            if (present(2) || present(3)) {
-                input.flags |= InputFlag::AnalogSecondaryStick;
-            }
-            if (present(2)) {
-                input.joystickAxisFlags |= 0xc;
-            }
-            if (present(3)) {
-                input.joystickAxisFlags |= 0x30;
-            }
-            if ((input.flags & InputFlag::UseRudder) && present(4)) {
-                input.flags |= InputFlag::ActiveRudder;
-            }
-            if ((input.flags & InputFlag::UseThrottle) && present(5)) {
-                input.flags |= InputFlag::ActiveThrottle;
-            }
-            if (present(6)) {
-                input.joystickAxisFlags |= 0xc0;
-            }
-            if (present(7)) {
-                input.joystickAxisFlags |= 0x300;
-            }
-            if ((input.flags & InputFlag::UseAsGamepad) && (present(6) || present(7))) {
-                input.flags |= InputFlag::ThrottleActive;
-            }
-        }
+        // Keeping an event enabled makes SDL_PumpEvents update devices, including hotplug.
+        SDL_SetEventEnabled(SDL_EVENT_JOYSTICK_ADDED, true);
+        openJoystick();
     }
 #ifdef __ANDROID__
     input.mouseGrabMode = 0;
-    input.flags |= InputFlag::AnalogPrimaryStick | InputFlag::AnalogSecondaryStick;
-    input.joystickAxisFlags |= 0x14;
     if (const char* size = std::getenv("X3_TOUCH_SIZE")) {
         touchScale_ = std::clamp(std::atoi(size), 85, 115) / 100.f;
     }
@@ -215,7 +276,7 @@ void SDLInput::poll() {
     }
     pollKeyboard();
     pollMouse();
-    pollJoystick();
+    pollJoystick(lostFocus);
 #ifdef __ANDROID__
     pollTouch();
 #endif
@@ -409,19 +470,37 @@ void SDLInput::pollMouse() {
     input_.updateMouseButtons(pressed, heldMouse_);
 }
 
-void SDLInput::pollJoystick() {
+void SDLInput::pollJoystick(bool resumed) {
     auto& input = input_;
     input.joystickButtons = 0;
+    if (joystick_ && !SDL_JoystickConnected(joystick_)) {
+        closeJoystick();
+    }
+    // S_WaitForSDLEvent can consume the add event while the game is suspended.
+    if (resumed || SDL_HasEvent(SDL_EVENT_JOYSTICK_ADDED)) {
+        SDL_FlushEvent(SDL_EVENT_JOYSTICK_ADDED);
+        if (!joystick_ && settings_ && settings_->joystickIndex >= 0) {
+            openJoystick();
+        }
+    }
     if ((input.flags & InputFlag::PrimaryStick) && joystick_) {
-        SDL_UpdateJoysticks();
-        for (unsigned i = 0; i < settings_->buttonMap.size(); ++i) {
-            int deviceButton = settings_->buttonMap[i];
-            if (deviceButton >= 0 && deviceButton < buttonCount_ &&
-                SDL_GetJoystickButton(joystick_, deviceButton)) {
-                input.joystickButtons |= 1u << i;
+        if (mappedButtons_) {
+            for (unsigned i = 0; i < std::size(kButtons); ++i) {
+                if (kButtons[i] != SDL_GAMEPAD_BUTTON_INVALID &&
+                    SDL_GetGamepadButton(gamepad_, kButtons[i])) {
+                    input.joystickButtons |= 1u << i;
+                }
+            }
+        } else {
+            for (unsigned i = 0; i < settings_->buttonMap.size(); ++i) {
+                int deviceButton = settings_->buttonMap[i];
+                if (deviceButton >= 0 && deviceButton < buttonCount_ &&
+                    SDL_GetJoystickButton(joystick_, deviceButton)) {
+                    input.joystickButtons |= 1u << i;
+                }
             }
         }
-        const bool gamepad = input.flags & InputFlag::UseAsGamepad;
+        const bool gamepad = gamepad_ || (input.flags & InputFlag::UseAsGamepad);
         if (gamepad) {
             constexpr unsigned kPairs[]{6, 10, 5, 9};
             for (unsigned i = 0; i < 4; ++i) {
@@ -430,22 +509,22 @@ void SDLInput::pollJoystick() {
                 }
             }
         }
-        for (unsigned i = 0; i < 8; ++i) {
-            int axis = settings_->axisMap[i];
-            if (axis < 0 || axis >= axisCount_ ||
-                (i == 4 && (input.flags & InputFlag::ActiveRudder) != InputFlag::ActiveRudder)) {
+        for (unsigned i = 0; i < axes_.size(); ++i) {
+            int axis = axes_[i];
+            if (axis < 0 || (i == 4 && (input.flags & InputFlag::ActiveRudder) != InputFlag::ActiveRudder)) {
                 input.joystickAxes[i] = 0;
                 continue;
             }
-            int raw = SDL_GetJoystickAxis(joystick_, axis);
+            int raw = mappedAxes_ ? SDL_GetGamepadAxis(gamepad_, SDL_GamepadAxis(axis))
+                                  : SDL_GetJoystickAxis(joystick_, axis);
             float scale = settings_->axisScale[i];
             if (gamepad && i < 4) {
                 int value = InputState::scaleGamepadStick(raw, settings_->axisDeadzone[i]);
                 input.joystickAxes[i] = int(std::clamp(scale * value, -65535.f, 65535.f));
             } else if (gamepad && i >= 6) {
-                // SDL maps the trigger's full travel to a signed axis. Restore XInput's byte range.
-                int value =
-                    InputState::scaleGamepadTrigger((raw + 32768 + 128) / 257, settings_->axisDeadzone[i]);
+                // Gamepad triggers start at zero. Raw joystick triggers start at -32768.
+                int byte = mappedAxes_ ? (raw * 255 + 16383) / 32767 : (raw + 32768 + 128) / 257;
+                int value = InputState::scaleGamepadTrigger(byte, settings_->axisDeadzone[i]);
                 input.joystickAxes[i] = int(std::clamp(scale * value, 0.f, 65535.f));
             } else if (i == 4) {
                 input.updateRudder(S_ScaleJoystickAxisWithDeadzone(raw, scale, settings_->joyDeadzone));

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
-#include <numeric>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -77,9 +76,9 @@ void SystemState::S_InitDefaultPlatformSettings() {
     mouseGrab = 1;
     max3DSounds = 10;
     joystickIndex = 0;
-    axisMap = {0, 1, 2, 3, 5, 4, 6, 7};
+    axisMap = kDefaultAxisMap;
     axisScale.fill(1.f);
-    std::iota(buttonMap.begin(), buttonMap.end(), 0);
+    buttonMap = kDefaultButtonMap;
 #ifdef __ANDROID__
     mouseGrab = 0;
     userName = "Pilot";

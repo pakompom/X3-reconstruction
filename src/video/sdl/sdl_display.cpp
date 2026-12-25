@@ -23,7 +23,7 @@ public:
         if (window_) {
             SDL_DestroyWindow(window_);
         }
-        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
     }
 
     // S_InitVideo / S_Create3DDevice. Linux 0x0819a300, 0x08199890 | Windows 0x004f3f90, 0x004f2370
@@ -41,7 +41,7 @@ public:
         SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
         SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 #endif
-        if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK)) {
+        if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
             fail();
         }
 

@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
-#include <numeric>
 #include <type_traits>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -461,7 +460,7 @@ void defaultDisplayAndController(SystemState& s) {
 #endif
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
     }
-    if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK)) {
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         return;
     }
     int best = 1000;
@@ -474,8 +473,8 @@ void defaultDisplayAndController(SystemState& s) {
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char c) { return char(std::tolower(c)); });
         const bool receiver = lower == "xbox 360 wireless receiver" || lower == "wireless 360 controller";
-        const bool gamepad = lower.find("xbox") != lower.npos || lower.find("gamepad") != lower.npos ||
-                             lower.find("controller") != lower.npos;
+        const bool gamepad = SDL_IsGamepad(devices[i]) || lower.find("xbox") != lower.npos ||
+                             lower.find("gamepad") != lower.npos || lower.find("controller") != lower.npos;
         int rank = receiver ? 10 : gamepad ? 100 : 1000;
         if (rank < best) {
             selected = i;
@@ -485,20 +484,18 @@ void defaultDisplayAndController(SystemState& s) {
             s.ioRequirements &= ~InputFlag::UseAsGamepad;
             s.axisMap = {0, 1, 4, 5, 2, 3, 6, 7};
             s.axisScale.fill(1.f);
-            std::iota(s.buttonMap.begin(), s.buttonMap.end(), 0);
+            s.buttonMap = SystemState::kDefaultButtonMap;
         }
     }
     SDL_free(devices);
-    SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     s.joystickIndex = static_cast<std::int8_t>(selected);
     if (best <= 100) {
         s.ioRequirements |= InputFlag::UseAsGamepad;
         s.renderFlags2 &= ~RenderFlag2::HideGamepadLayout;
-        s.axisMap = {0, 1, 3, 4, -1, -1, 2, 5};
+        s.axisMap = SystemState::kGamepadAxisMap;
         s.axisScale.fill(1.f);
-        std::iota(s.buttonMap.begin(), s.buttonMap.end(), 0);
-        constexpr std::int8_t kButtons[] = {13, 14, 11, 12, 7, 6, 9, 10, 4, 5, 8, 15, 0, 1, 2, 3};
-        std::copy(std::begin(kButtons), std::end(kButtons), s.buttonMap.begin());
+        s.buttonMap = SystemState::kGamepadButtonMap;
     }
 }
 #endif

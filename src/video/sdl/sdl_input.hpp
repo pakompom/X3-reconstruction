@@ -30,8 +30,11 @@ private:
     InputState& input_;
     SDL_Window* window_{};
     SDL_Joystick* joystick_{};
+    SDL_Gamepad* gamepad_{};
+    bool mappedAxes_{};
+    bool mappedButtons_{};
     const system::SystemState* settings_{};
-    int axisCount_{};
+    std::array<int, 8> axes_{};
     int buttonCount_{};
     unsigned heldMouse_{};
     double remainderX_{};
@@ -56,7 +59,9 @@ private:
     void S_WaitForSDLEvent();
     void pollKeyboard();
     void pollMouse();
-    void pollJoystick();
+    void openJoystick();
+    void closeJoystick();
+    void pollJoystick(bool resumed);
 };
 
 } // namespace x3::video
